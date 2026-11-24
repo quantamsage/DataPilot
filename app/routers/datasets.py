@@ -1,0 +1,107 @@
+"""Dataset pages: list, upload, overview/preview and deletion."""
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi.responses import HTMLResponse
+from sqlalchemy import Engine
+from sqlalchemy.orm import Session
+
+from app.config import Settings
+from app.dependencies import get_datasets_engine, get_db, get_settings, require_user
+from app.models import Dataset, User
+from app.services.dataset_service import (
+    DatasetUploadError,
+    create_dataset,
+    delete_dataset,
+    get_dataset_for_user,
+    get_preview,
+    list_datasets,
+)
+from app.services.file_parser import SUPPORTED_EXTENSIONS
+from app.web import flash, redirect, render
+
+router = APIRouter(prefix="/datasets")
+
+
+def get_owned_dataset(
+    dataset_id: int,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+) -> Dataset:
+    """Load a dataset owned by the current user, or 404 (never reveal other users' datasets)."""
+    dataset = get_dataset_for_user(db, user, dataset_id)
+    if dataset is None:
+        raise HTTPException(status_code=404)
+    return dataset
+
+
+@router.get("", response_class=HTMLResponse)
+def dataset_list(request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)) -> Response:
+    return render(request, "datasets/list.html", {"user": user, "datasets": list_datasets(db, user)})
+
+
+def _upload_page(request: Request, user: User, settings: Settings, **extra: object) -> dict[str, object]:
+    return {
+        "user": user,
+        "accept": ",".join(SUPPORTED_EXTENSIONS),
+        "max_size_mb": settings.max_upload_size_mb,
+        **extra,
+    }
+
+
+@router.get("/upload", response_class=HTMLResponse)
+def upload_page(
+    request: Request,
+    user: User = Depends(require_user),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    return render(request, "datasets/upload.html", _upload_page(request, user, settings))
+
+
+@router.post("/upload", response_class=HTMLResponse)
+def upload_submit(
+    request: Request,
+    file: UploadFile = File(...),
+    name: str = Form(""),
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+    datasets_engine: Engine = Depends(get_datasets_engine),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    limit = settings.max_upload_size_bytes
+    content = file.file.read(limit + 1)
+    try:
+        if len(content) > limit:
+            raise DatasetUploadError(f"The file is larger than the {settings.max_upload_size_mb} MB limit.")
+        dataset = create_dataset(db, datasets_engine, user, file.filename, content, display_name=name)
+    except DatasetUploadError as exc:
+        context = _upload_page(request, user, settings, errors=[str(exc)], name=name)
+        return render(request, "datasets/upload.html", context, status_code=400)
+
+    flash(request, f"Uploaded “{dataset.name}”: {dataset.row_count:,} rows, {dataset.column_count} columns.", "success")
+    return redirect(f"/datasets/{dataset.id}")
+
+
+@router.get("/{dataset_id}", response_class=HTMLResponse)
+def dataset_detail(
+    request: Request,
+    page: int = Query(1),
+    user: User = Depends(require_user),
+    dataset: Dataset = Depends(get_owned_dataset),
+    datasets_engine: Engine = Depends(get_datasets_engine),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    preview = get_preview(datasets_engine, dataset, page=page, page_size=settings.preview_page_size)
+    return render(request, "datasets/detail.html", {"user": user, "dataset": dataset, "preview": preview})
+
+
+@router.post("/{dataset_id}/delete")
+def dataset_delete(
+    request: Request,
+    dataset: Dataset = Depends(get_owned_dataset),
+    db: Session = Depends(get_db),
+    datasets_engine: Engine = Depends(get_datasets_engine),
+) -> Response:
+    name = dataset.name
+    delete_dataset(db, datasets_engine, dataset)
+    flash(request, f"Deleted “{name}”.", "info")
+    return redirect("/datasets")

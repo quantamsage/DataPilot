@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Datasets{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Datasets</h1>
+    <p class="muted">{{ datasets | length }} dataset{{ "" if datasets | length == 1 else "s" }}</p>
+  </div>
+  <a class="btn btn-primary" href="/datasets/upload">Upload dataset</a>
+</div>
+
+{% if datasets %}
+  {% include "datasets/_table.html" %}
+{% else %}
+  <div class="card empty-state">
+    <p class="muted">No datasets yet. Upload a CSV or Excel file to get started.</p>
+    <a class="btn btn-primary" href="/datasets/upload">Upload dataset</a>
+  </div>
+{% endif %}
+{% endblock %}

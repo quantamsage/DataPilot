@@ -1,5 +1,6 @@
 """Template rendering and flash-message helpers."""
 
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +10,19 @@ from fastapi.templating import Jinja2Templates
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=TEMPLATES_DIR)
+
+
+def _format_datetime(value: datetime | None) -> str:
+    # SQLite returns naive datetimes; they were stored in UTC.
+    return value.strftime("%d %b %Y, %H:%M UTC") if value else ""
+
+
+def _format_number(value: int | float | None) -> str:
+    return f"{value:,}" if value is not None else ""
+
+
+templates.env.filters["datetime"] = _format_datetime
+templates.env.filters["number"] = _format_number
 
 _FLASH_KEY = "_flash"
 

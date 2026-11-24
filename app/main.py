@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -16,7 +17,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from app.config import Settings, get_settings
 from app.database import Databases
 from app.dependencies import NotAuthenticatedError
-from app.routers import auth, dashboard
+from app.routers import auth, dashboard, datasets
 from app.web import redirect, render
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -47,6 +48,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(auth.router)
     app.include_router(dashboard.router)
+    app.include_router(datasets.router)
 
     _register_exception_handlers(app)
     return app
@@ -56,6 +58,15 @@ def _register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(NotAuthenticatedError)
     async def not_authenticated(_request: Request, _exc: NotAuthenticatedError) -> RedirectResponse:
         return redirect("/login")
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request: Request, _exc: RequestValidationError) -> HTMLResponse:
+        return render(
+            request,
+            "error.html",
+            {"status_code": 400, "message": "The request contained invalid parameters."},
+            status_code=400,
+        )
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, exc: StarletteHTTPException) -> HTMLResponse:

@@ -1,0 +1,27 @@
+{# Expects a `recent_datasets` or `datasets` list in the context. #}
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Name</th>
+        <th>File</th>
+        <th class="num">Records</th>
+        <th class="num">Columns</th>
+        <th>Uploaded</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for ds in (datasets if datasets is defined else recent_datasets) %}
+      <tr>
+        <td><a href="/datasets/{{ ds.id }}">{{ ds.name }}</a></td>
+        <td class="muted">{{ ds.original_filename }}</td>
+        <td class="num">{{ ds.row_count | number }}</td>
+        <td class="num">{{ ds.column_count }}</td>
+        <td class="muted">{{ ds.uploaded_at | datetime }}</td>
+        <td><a class="btn btn-sm" href="/datasets/{{ ds.id }}">Inspect</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

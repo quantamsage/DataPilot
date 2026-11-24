@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}{{ dataset.name }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <p class="small"><a href="/datasets">← Datasets</a></p>
+    <h1>{{ dataset.name }}</h1>
+    <p class="muted">{{ dataset.original_filename }} · uploaded {{ dataset.uploaded_at | datetime }}</p>
+  </div>
+  <form method="post" action="/datasets/{{ dataset.id }}/delete"
+        onsubmit="return confirm('Delete this dataset permanently? This cannot be undone.');">
+    <button type="submit" class="btn btn-danger">Delete dataset</button>
+  </form>
+</div>
+
+<div class="stats">
+  <div class="stat">
+    <div class="stat-label">Rows</div>
+    <div class="stat-value">{{ dataset.row_count | number }}</div>
+  </div>
+  <div class="stat">
+    <div class="stat-label">Columns</div>
+    <div class="stat-value">{{ dataset.column_count }}</div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Columns</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th class="row-num">#</th><th>Column</th><th>Original header</th><th>Detected type</th></tr>
+      </thead>
+      <tbody>
+        {% for col in dataset.columns %}
+        <tr>
+          <td class="row-num">{{ loop.index }}</td>
+          <td class="mono">{{ col.column_name }}</td>
+          <td>{{ col.original_name }}</td>
+          <td><span class="badge badge-{{ col.detected_type }}">{{ col.detected_type }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card" id="preview">
+  <h2>Preview</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th class="row-num">#</th>
+          {% for col in preview.columns %}<th title="{{ col.original_name }}">{{ col.column_name }}</th>{% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in preview.rows %}
+        <tr>
+          <td class="row-num">{{ preview.first_row_number + loop.index0 }}</td>
+          {% for value in row %}
+            {% set col_type = preview.columns[loop.index0].detected_type %}
+            {% if value is none %}
+              <td class="null">null</td>
+            {% elif col_type == "boolean" %}
+              <td>{{ "true" if value else "false" }}</td>
+            {% elif col_type in ("integer", "float") %}
+              <td class="num">{{ value }}</td>
+            {% else %}
+              <td>{{ value }}</td>
+            {% endif %}
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="pagination">
+    <span class="muted small">
+      Rows {{ preview.first_row_number | number }}–{{ preview.last_row_number | number }} of {{ preview.total_rows | number }}
+    </span>
+    <div class="actions">
+      <a class="btn btn-sm" href="?page=1#preview" aria-disabled="{{ 'false' if preview.has_previous else 'true' }}">First</a>
+      <a class="btn btn-sm" href="?page={{ preview.page - 1 }}#preview" aria-disabled="{{ 'false' if preview.has_previous else 'true' }}">Previous</a>
+      <span class="small">Page {{ preview.page }} of {{ preview.total_pages }}</span>
+      <a class="btn btn-sm" href="?page={{ preview.page + 1 }}#preview" aria-disabled="{{ 'false' if preview.has_next else 'true' }}">Next</a>
+      <a class="btn btn-sm" href="?page={{ preview.total_pages }}#preview" aria-disabled="{{ 'false' if preview.has_next else 'true' }}">Last</a>
+    </div>
+  </div>
+</div>
+{% endblock %}

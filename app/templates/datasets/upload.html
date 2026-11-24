@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Upload dataset{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Upload dataset</h1>
+    <p class="muted">CSV or Excel (.xlsx), up to {{ max_size_mb }} MB. The first row must contain column headers; for Excel, the first sheet is used.</p>
+  </div>
+</div>
+
+<div class="card" style="max-width: 560px">
+  {% for e in errors or [] %}<div class="alert alert-error">{{ e }}</div>{% endfor %}
+  <form method="post" action="/datasets/upload" enctype="multipart/form-data" class="stack" id="upload-form">
+    <label>File
+      <input type="file" name="file" accept="{{ accept }}" required>
+    </label>
+    <label>Name <span class="muted small">(optional — defaults to the file name)</span>
+      <input type="text" name="name" value="{{ name or '' }}" maxlength="255">
+    </label>
+    <div class="actions">
+      <button type="submit" class="btn btn-primary" id="upload-button">Upload</button>
+      <a class="btn" href="/datasets">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Prevent double submissions while a large file uploads.
+  document.getElementById("upload-form").addEventListener("submit", function () {
+    var button = document.getElementById("upload-button");
+    button.disabled = true;
+    button.textContent = "Uploading…";
+  });
+</script>
+{% endblock %}

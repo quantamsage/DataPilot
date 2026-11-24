@@ -2,7 +2,36 @@
 {% block title %}Dashboard{% endblock %}
 {% block content %}
 <div class="page-header">
-  <h1>Dashboard</h1>
+  <div>
+    <h1>Dashboard</h1>
+    <p class="muted">Your datasets at a glance.</p>
+  </div>
+  <a class="btn btn-primary" href="/datasets/upload">Upload dataset</a>
 </div>
-<p class="muted">Welcome, {{ user.email }}.</p>
+
+<div class="stats">
+  <div class="stat">
+    <div class="stat-label">Datasets</div>
+    <div class="stat-value">{{ dataset_count | number }}</div>
+  </div>
+  <div class="stat">
+    <div class="stat-label">Total records</div>
+    <div class="stat-value">{{ total_rows | number }}</div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="page-header" style="margin-bottom: 12px">
+    <h2>Recently uploaded</h2>
+    {% if dataset_count > recent_datasets | length %}<a href="/datasets">View all</a>{% endif %}
+  </div>
+  {% if recent_datasets %}
+    {% include "datasets/_table.html" %}
+  {% else %}
+    <div class="empty-state">
+      <p class="muted">You haven't uploaded any datasets yet.</p>
+      <a class="btn btn-primary" href="/datasets/upload">Upload your first dataset</a>
+    </div>
+  {% endif %}
+</div>
 {% endblock %}
