@@ -1,0 +1,69 @@
+"""FastAPI application factory.
+
+Run with:  uvicorn app.main:create_app --factory --reload
+"""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.sessions import SessionMiddleware
+
+from app.config import Settings, get_settings
+from app.database import Databases
+from app.dependencies import NotAuthenticatedError
+from app.routers import auth, dashboard
+from app.web import redirect, render
+
+STATIC_DIR = Path(__file__).parent / "static"
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    databases = Databases(settings.app_database_path, settings.datasets_database_path)
+    databases.create_tables()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        yield
+        databases.dispose()
+
+    app = FastAPI(title=settings.app_name, lifespan=lifespan)
+    app.state.settings = settings
+    app.state.databases = databases
+
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=settings.secret_key,
+        session_cookie="datapilot_session",
+        same_site="lax",
+        https_only=settings.session_https_only,
+    )
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    app.include_router(auth.router)
+    app.include_router(dashboard.router)
+
+    _register_exception_handlers(app)
+    return app
+
+
+def _register_exception_handlers(app: FastAPI) -> None:
+    @app.exception_handler(NotAuthenticatedError)
+    async def not_authenticated(_request: Request, _exc: NotAuthenticatedError) -> RedirectResponse:
+        return redirect("/login")
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, exc: StarletteHTTPException) -> HTMLResponse:
+        messages = {404: "The page you were looking for could not be found."}
+        message = messages.get(exc.status_code, str(exc.detail))
+        return render(
+            request,
+            "error.html",
+            {"status_code": exc.status_code, "message": message},
+            status_code=exc.status_code,
+        )

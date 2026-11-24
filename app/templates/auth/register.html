@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Create account{% endblock %}
+{% block content %}
+<div class="auth-card card">
+  <h1>Create an account</h1>
+  <p class="muted">Upload datasets and explore them in minutes.</p>
+  {% for e in errors or [] %}<div class="alert alert-error">{{ e }}</div>{% endfor %}
+  <form method="post" action="/register" class="stack">
+    <label>Email
+      <input type="email" name="email" value="{{ email or '' }}" required autofocus autocomplete="email">
+    </label>
+    <label>Password <span class="muted small">(at least 8 characters)</span>
+      <input type="password" name="password" required minlength="8" autocomplete="new-password">
+    </label>
+    <label>Confirm password
+      <input type="password" name="confirm_password" required minlength="8" autocomplete="new-password">
+    </label>
+    <button type="submit" class="btn btn-primary">Create account</button>
+  </form>
+  <p class="muted small">Already registered? <a href="/login">Log in</a>.</p>
+</div>
+{% endblock %}

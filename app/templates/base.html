@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}DataPilot{% endblock %} · DataPilot</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='css/style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="/">Data<span>Pilot</span></a>
+      {% if user %}
+      <nav class="topnav">
+        <a href="/">Dashboard</a>
+        <a href="/datasets">Datasets</a>
+        <span class="muted user-email">{{ user.email }}</span>
+        <form method="post" action="/logout" class="inline-form">
+          <button type="submit" class="btn btn-link">Log out</button>
+        </form>
+      </nav>
+      {% endif %}
+    </div>
+  </header>
+
+  <main class="container">
+    {% for f in flashes %}
+    <div class="alert alert-{{ f.category }}">{{ f.message }}</div>
+    {% endfor %}
+    {% block content %}{% endblock %}
+  </main>
+
+  {% block scripts %}{% endblock %}
+</body>
+</html>
