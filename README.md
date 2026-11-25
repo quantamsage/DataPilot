@@ -3,9 +3,11 @@
 An AI-powered data analysis platform: upload CSV and Excel files, explore them,
 and (in later phases) ask questions about them in natural language.
 
-**Current status: Phase 1** (project foundation and dataset management).
+**Current status: Phase 2** (data profiling and quality analysis).
 
-## Features (Phase 1)
+## Features
+
+### Phase 1: foundation and dataset management
 
 - User registration, login and logout (bcrypt password hashes, signed session cookie).
 - Upload CSV (encoding and `, ; tab |` delimiter detection) and Excel `.xlsx` (first sheet).
@@ -13,6 +15,36 @@ and (in later phases) ask questions about them in natural language.
 - Each upload stored in its own isolated SQLite table.
 - Dataset list, dashboard, metadata/column view, paginated preview and deletion.
 - Every dataset lookup is restricted to its owner on the server.
+
+### Phase 2: data profiling and quality analysis
+
+All profiling and quality checks are deterministic Pandas code. No AI is involved, and the
+uploaded data is never modified.
+
+- **Automatic profiling at upload**: record and column counts, missing values per column,
+  duplicate records, numeric statistics (mean, standard deviation, min, quartiles, max),
+  date ranges, true/false counts, and unique counts with the top values for text columns.
+- **Data quality page** (`/datasets/{id}/quality`): each finding has a severity
+  (high, medium, low or info), the affected columns, the supporting statistics, a short
+  explanation and a recommendation. Checks:
+
+  | Check | Rule |
+  | --- | --- |
+  | Missing values | Severity by share of rows: ≥ 50% high, ≥ 5% medium, otherwise low |
+  | Empty column | Every value missing |
+  | Duplicate records | Exact copies of an earlier row (≥ 10% of rows is high) |
+  | Outliers | Outside 1.5 × IQR, for numeric columns with at least 8 values |
+  | Mixed numbers and text | Text column where ≥ 50% of values are numeric |
+  | Formatted numbers | Numbers with thousands separators, currency symbols or `%` |
+  | Inconsistent dates | Text column of mostly dates with invalid or differently formatted entries |
+  | Whitespace | Values with leading or trailing spaces |
+  | Inconsistent capitalisation | Categories differing only by case (`North` / `north`) |
+  | Constant column | Only one distinct value |
+  | Identifier / high cardinality | Unique per row (ID-like), or ≥ 90% unique free text |
+
+- Profiles are stored as versioned JSON in `data_profiles`. Datasets uploaded before
+  profiling existed, or under an older profile version, are profiled automatically
+  the first time they are viewed. If profiling fails, the upload still succeeds.
 
 ## Getting started
 
@@ -60,7 +92,7 @@ app/
   main.py              App factory: settings, databases, middleware, routers, error handlers
   config.py            Settings (pydantic-settings)
   database.py          SQLite engines + session factory
-  models.py            ORM models: User, Dataset, DatasetColumn
+  models.py            ORM models: User, Dataset, DatasetColumn, DataProfile
   schemas.py           Pydantic form/result schemas
   security.py          Password hashing
   dependencies.py      DB session, current user, settings dependencies
@@ -71,6 +103,9 @@ app/
     file_parser.py       CSV/Excel reading, column naming, type detection
     dataset_storage.py   Create/read/drop dynamic dataset tables
     dataset_service.py   Upload orchestration, ownership checks, preview, deletion
+    profiling.py         Pandas column/dataset profiling
+    data_quality.py      Deterministic data-quality checks
+    profile_service.py   Store profiles; lazy (re)profiling of existing datasets
   templates/           Jinja2 templates
   static/css/          Stylesheet
 tests/                 pytest suite
@@ -103,12 +138,19 @@ as `users` being reachable at all.
 | text | TEXT | |
 
 Empty cells and the placeholders `NA`, `N/A`, `NaN`, `null` and `None` are stored as NULL.
-Rows that are completely empty are skipped. Nothing else in the data is modified.
+Rows that are completely empty are skipped. Text values are stored exactly as uploaded,
+including any surrounding spaces. Nothing else in the data is modified.
 
 ## Known limitations
 
 - Ambiguous dates such as `01/02/2024` are read month-first.
-- Numbers with thousands separators (`1,234`) are detected as text.
+- Numbers with thousands separators (`1,234`) are detected as text. The quality page flags them.
+- Date columns that mix formats in which every value is still a valid date (e.g. `2024-01-05`
+  and `01/05/2024`) are normalised at upload, so the mix can't be reported afterwards.
+- Profiling loads the whole dataset into memory. That is fine within the upload size limit,
+  but it would need sampling for much larger datasets.
+- Text values in datasets uploaded before Phase 2 were stored with surrounding spaces
+  removed, so the whitespace check finds nothing in those datasets.
 - Only the first sheet of an Excel workbook is imported. Legacy `.xls` files are not supported.
 - The upload size limit is checked after the request body has been received.
   Put a reverse-proxy body limit in front of the app in production.
