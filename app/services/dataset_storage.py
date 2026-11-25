@@ -90,3 +90,13 @@ def fetch_rows(engine: Engine, table_name: str, column_names: list[str], limit: 
 def count_rows(engine: Engine, table_name: str) -> int:
     with engine.connect() as conn:
         return int(conn.execute(text(f"SELECT COUNT(*) FROM {_checked_table(table_name)}")).scalar_one())
+
+
+def read_table(engine: Engine, table_name: str, column_names: list[str]) -> pd.DataFrame:
+    """Load a whole dataset table (read-only) in upload order."""
+    table = _checked_table(table_name)
+    select_list = ", ".join(_checked_column(c) for c in column_names)
+    with engine.connect() as conn:
+        frame = pd.read_sql_query(text(f"SELECT {select_list} FROM {table} ORDER BY rowid"), conn)
+    frame.columns = column_names
+    return frame

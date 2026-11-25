@@ -36,6 +36,8 @@ _DATE_RE = re.compile(
     r"^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}"  # date part, e.g. 2024-01-31 or 31/01/2024
     r"(?:[ T]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?$"  # optional time part
 )
+# Public alias: the data-quality checks use the same definition of "looks like a date".
+DATE_PATTERN = _DATE_RE
 _BOOLEAN_VALUES = {"true": 1, "false": 0}
 # Common placeholders for "no value" (compared case-insensitively).
 _MISSING_TOKENS = {"na", "n/a", "nan", "null", "none"}

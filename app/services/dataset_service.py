@@ -6,10 +6,11 @@ from pathlib import PurePath
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.models import Dataset, DatasetColumn, User
-from app.schemas import ColumnInfo, PreviewPage
+from app.models import DataProfile, Dataset, DatasetColumn, User
+from app.schemas import ColumnInfo, DatasetProfile, PreviewPage
 from app.services import dataset_storage
-from app.services.file_parser import DatasetParseError, parse_upload
+from app.services.profile_service import compute_profile
+from app.services.file_parser import DatasetParseError, ParsedColumn, parse_upload
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,7 @@ def create_dataset(
 
     dataset_storage.create_table(datasets_engine, table_name, parsed.columns, parsed.dataframe)
     try:
+        profile = _profile_new_table(datasets_engine, table_name, parsed.columns)
         dataset = Dataset(
             user_id=user.id,
             name=name,
@@ -65,6 +67,8 @@ def create_dataset(
                 for position, column in enumerate(parsed.columns)
             ],
         )
+        if profile is not None:
+            dataset.profile = DataProfile(profile_data=profile.model_dump(mode="json"))
         db.add(dataset)
         db.commit()
     except Exception:
@@ -74,6 +78,20 @@ def create_dataset(
         raise
     db.refresh(dataset)
     return dataset
+
+
+def _profile_new_table(datasets_engine: Engine, table_name: str, columns: list[ParsedColumn]) -> DatasetProfile | None:
+    """Profile a freshly stored table. A profiling failure must not block the upload;
+    the profile is then retried lazily when the dataset is viewed."""
+    infos = [
+        ColumnInfo(column_name=c.column_name, original_name=c.original_name, detected_type=c.detected_type)
+        for c in columns
+    ]
+    try:
+        return compute_profile(datasets_engine, table_name, infos)
+    except Exception:
+        logger.exception("Profiling failed for new table %s", table_name)
+        return None
 
 
 def list_datasets(db: Session, user: User, limit: int | None = None) -> list[Dataset]:

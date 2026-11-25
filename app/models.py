@@ -1,8 +1,9 @@
 """SQLAlchemy ORM models for the application database."""
 
 from datetime import datetime, timezone
+from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -42,6 +43,9 @@ class Dataset(Base):
         cascade="all, delete-orphan",
         order_by="DatasetColumn.position",
     )
+    profile: Mapped["DataProfile | None"] = relationship(
+        back_populates="dataset", cascade="all, delete-orphan", uselist=False
+    )
 
 
 class DatasetColumn(Base):
@@ -59,3 +63,17 @@ class DatasetColumn(Base):
     detected_type: Mapped[str] = mapped_column(String(20))
 
     dataset: Mapped[Dataset] = relationship(back_populates="columns")
+
+
+class DataProfile(Base):
+    """Deterministic profile + data-quality findings for one dataset (computed with Pandas)."""
+
+    __tablename__ = "data_profiles"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    dataset_id: Mapped[int] = mapped_column(ForeignKey("datasets.id", ondelete="CASCADE"), unique=True)
+    # Serialized app.schemas.DatasetProfile
+    profile_data: Mapped[dict[str, Any]] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    dataset: Mapped[Dataset] = relationship(back_populates="profile")

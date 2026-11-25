@@ -1,7 +1,7 @@
 """Pydantic schemas for request validation and service results."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
@@ -83,3 +83,86 @@ class PreviewPage(BaseModel):
     @property
     def last_row_number(self) -> int:
         return min(self.page * self.page_size, self.total_rows)
+
+
+# --------------------------------------------------------------------------- profiling
+
+
+class NumericStats(BaseModel):
+    mean: float | None
+    std: float | None
+    min: float | None
+    q1: float | None
+    median: float | None
+    q3: float | None
+    max: float | None
+
+
+class DatetimeStats(BaseModel):
+    min: str | None
+    max: str | None
+
+
+class BooleanStats(BaseModel):
+    true_count: int
+    false_count: int
+
+
+class ValueCount(BaseModel):
+    value: str
+    count: int
+
+
+class ColumnProfile(BaseModel):
+    column_name: str
+    original_name: str
+    detected_type: str
+    non_null_count: int
+    missing_count: int
+    missing_pct: float
+    unique_count: int
+    numeric: NumericStats | None = None
+    dates: DatetimeStats | None = None
+    boolean: BooleanStats | None = None
+    top_values: list[ValueCount] = []
+
+
+Severity = Literal["high", "medium", "low", "info"]
+
+
+class QualityIssue(BaseModel):
+    issue_type: str
+    severity: Severity
+    title: str
+    columns: list[str]
+    explanation: str
+    recommendation: str
+    stats: dict[str, Any] = {}
+
+
+class DatasetProfile(BaseModel):
+    version: int
+    row_count: int
+    column_count: int
+    total_cells: int
+    missing_cells: int
+    duplicate_row_count: int
+    columns: list[ColumnProfile]
+    issues: list[QualityIssue]
+
+    @property
+    def missing_cells_pct(self) -> float:
+        return round(100 * self.missing_cells / self.total_cells, 2) if self.total_cells else 0.0
+
+    @property
+    def duplicate_row_pct(self) -> float:
+        return round(100 * self.duplicate_row_count / self.row_count, 2) if self.row_count else 0.0
+
+    def issue_counts(self) -> dict[str, int]:
+        counts = {"high": 0, "medium": 0, "low": 0, "info": 0}
+        for issue in self.issues:
+            counts[issue.severity] += 1
+        return counts
+
+    def issues_for_column(self, column_name: str) -> list[QualityIssue]:
+        return [i for i in self.issues if column_name in i.columns]
