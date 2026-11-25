@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Data quality · {{ dataset.name }}{% endblock %}
+{% block content %}
+{% include "datasets/_header.html" %}
+
+{% if profile %}
+{% set counts = profile.issue_counts() %}
+<div class="stats">
+  <div class="stat"><div class="stat-label">High</div><div class="stat-value">{{ counts.high }}</div></div>
+  <div class="stat"><div class="stat-label">Medium</div><div class="stat-value">{{ counts.medium }}</div></div>
+  <div class="stat"><div class="stat-label">Low</div><div class="stat-value">{{ counts.low }}</div></div>
+  <div class="stat"><div class="stat-label">Info</div><div class="stat-value">{{ counts.info }}</div></div>
+</div>
+
+<p class="muted small">
+  Findings are computed directly from the stored data using fixed rules. The dataset itself is never changed.
+</p>
+
+{% if not profile.issues %}
+<div class="card empty-state">
+  <h2>No issues detected</h2>
+  <p class="muted">No missing values, duplicates, outliers or type inconsistencies were found.</p>
+</div>
+{% endif %}
+
+{% for issue in profile.issues %}
+<div class="card issue issue-{{ issue.severity }}">
+  <div class="issue-head">
+    <span class="severity severity-{{ issue.severity }}">{{ issue.severity }}</span>
+    <h2>{{ issue.title }}</h2>
+  </div>
+  {% if issue.columns %}
+  <p class="small">Affected column{{ "s" if issue.columns | length > 1 else "" }}:
+    {% for c in issue.columns %}<span class="mono">{{ c }}</span>{{ ", " if not loop.last else "" }}{% endfor %}
+  </p>
+  {% endif %}
+  <p>{{ issue.explanation }}</p>
+  {% if issue.stats %}
+  <dl class="issue-stats">
+    {% for key, value in issue.stats.items() %}
+      <div>
+        <dt>{{ key | humanize }}</dt>
+        <dd>{% if value is iterable and value is not string %}{% for v in value %}<code>{{ v | stat }}</code>{{ " " if not loop.last else "" }}{% endfor %}{% else %}{{ value | stat }}{% endif %}</dd>
+      </div>
+    {% endfor %}
+  </dl>
+  {% endif %}
+  <p class="recommendation"><strong>Recommendation:</strong> {{ issue.recommendation }}</p>
+</div>
+{% endfor %}
+{% endif %}
+{% endblock %}

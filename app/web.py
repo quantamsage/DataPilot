@@ -21,6 +21,25 @@ def _format_number(value: int | float | None) -> str:
     return f"{value:,}" if value is not None else ""
 
 
+def _format_stat(value: object) -> str:
+    """Readable numbers for statistics: thousands separators, at most 4 decimals."""
+    if value is None:
+        return "—"
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return str(value)
+    if float(value).is_integer():
+        return f"{int(value):,}"
+    if abs(value) >= 1000:
+        return f"{value:,.2f}"
+    return f"{value:.4f}".rstrip("0").rstrip(".")
+
+
+def _humanize(key: str) -> str:
+    return key.replace("_", " ").capitalize().replace(" pct", " %")
+
+
+templates.env.filters["stat"] = _format_stat
+templates.env.filters["humanize"] = _humanize
 templates.env.filters["datetime"] = _format_datetime
 templates.env.filters["number"] = _format_number
 

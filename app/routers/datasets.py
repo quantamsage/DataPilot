@@ -17,6 +17,7 @@ from app.services.dataset_service import (
     list_datasets,
 )
 from app.services.file_parser import SUPPORTED_EXTENSIONS
+from app.services.profile_service import get_or_create_profile
 from app.web import flash, redirect, render
 
 router = APIRouter(prefix="/datasets")
@@ -87,11 +88,27 @@ def dataset_detail(
     page: int = Query(1),
     user: User = Depends(require_user),
     dataset: Dataset = Depends(get_owned_dataset),
+    db: Session = Depends(get_db),
     datasets_engine: Engine = Depends(get_datasets_engine),
     settings: Settings = Depends(get_settings),
 ) -> Response:
     preview = get_preview(datasets_engine, dataset, page=page, page_size=settings.preview_page_size)
-    return render(request, "datasets/detail.html", {"user": user, "dataset": dataset, "preview": preview})
+    profile = get_or_create_profile(db, datasets_engine, dataset)
+    context = {"user": user, "dataset": dataset, "preview": preview, "profile": profile, "active_tab": "overview"}
+    return render(request, "datasets/detail.html", context)
+
+
+@router.get("/{dataset_id}/quality", response_class=HTMLResponse)
+def dataset_quality(
+    request: Request,
+    user: User = Depends(require_user),
+    dataset: Dataset = Depends(get_owned_dataset),
+    db: Session = Depends(get_db),
+    datasets_engine: Engine = Depends(get_datasets_engine),
+) -> Response:
+    profile = get_or_create_profile(db, datasets_engine, dataset)
+    context = {"user": user, "dataset": dataset, "profile": profile, "active_tab": "quality"}
+    return render(request, "datasets/quality.html", context)
 
 
 @router.post("/{dataset_id}/delete")

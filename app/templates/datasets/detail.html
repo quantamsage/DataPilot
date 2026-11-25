@@ -1,17 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ dataset.name }}{% endblock %}
 {% block content %}
-<div class="page-header">
-  <div>
-    <p class="small"><a href="/datasets">← Datasets</a></p>
-    <h1>{{ dataset.name }}</h1>
-    <p class="muted">{{ dataset.original_filename }} · uploaded {{ dataset.uploaded_at | datetime }}</p>
-  </div>
-  <form method="post" action="/datasets/{{ dataset.id }}/delete"
-        onsubmit="return confirm('Delete this dataset permanently? This cannot be undone.');">
-    <button type="submit" class="btn btn-danger">Delete dataset</button>
-  </form>
-</div>
+{% include "datasets/_header.html" %}
 
 <div class="stats">
   <div class="stat">
@@ -22,28 +12,131 @@
     <div class="stat-label">Columns</div>
     <div class="stat-value">{{ dataset.column_count }}</div>
   </div>
+  {% if profile %}
+  <div class="stat">
+    <div class="stat-label">Missing cells</div>
+    <div class="stat-value">{{ profile.missing_cells | number }}</div>
+    <div class="muted small">{{ profile.missing_cells_pct | stat }}% of all cells</div>
+  </div>
+  <div class="stat">
+    <div class="stat-label">Duplicate rows</div>
+    <div class="stat-value">{{ profile.duplicate_row_count | number }}</div>
+    <div class="muted small">{{ profile.duplicate_row_pct | stat }}% of rows</div>
+  </div>
+  {% endif %}
 </div>
+
+{% if profile %}
+{% set counts = profile.issue_counts() %}
+<div class="card">
+  <div class="page-header" style="margin-bottom: 12px">
+    <h2>Data quality summary</h2>
+    <a href="/datasets/{{ dataset.id }}/quality">View all findings →</a>
+  </div>
+  {% if profile.issues %}
+    <div class="actions" style="margin-bottom: 12px">
+      {% for level in ["high", "medium", "low", "info"] %}
+        {% if counts[level] %}<span class="severity severity-{{ level }}">{{ counts[level] }} {{ level }}</span>{% endif %}
+      {% endfor %}
+    </div>
+    <ul class="issue-list">
+      {% for issue in profile.issues[:5] %}
+      <li><span class="severity severity-{{ issue.severity }}">{{ issue.severity }}</span> {{ issue.title }}</li>
+      {% endfor %}
+    </ul>
+    {% if profile.issues | length > 5 %}<p class="muted small">and {{ profile.issues | length - 5 }} more…</p>{% endif %}
+  {% else %}
+    <p class="muted">No data-quality issues were detected.</p>
+  {% endif %}
+</div>
+{% endif %}
 
 <div class="card">
   <h2>Columns</h2>
   <div class="table-wrap">
     <table>
       <thead>
-        <tr><th class="row-num">#</th><th>Column</th><th>Original header</th><th>Detected type</th></tr>
+        <tr>
+          <th class="row-num">#</th><th>Column</th><th>Original header</th><th>Type</th>
+          {% if profile %}<th class="num">Missing</th><th class="num">Unique</th><th>Summary</th>{% endif %}
+        </tr>
       </thead>
       <tbody>
         {% for col in dataset.columns %}
+        {% set cp = profile.columns[loop.index0] if profile else none %}
         <tr>
           <td class="row-num">{{ loop.index }}</td>
           <td class="mono">{{ col.column_name }}</td>
           <td>{{ col.original_name }}</td>
           <td><span class="badge badge-{{ col.detected_type }}">{{ col.detected_type }}</span></td>
+          {% if cp %}
+          <td class="num">{{ cp.missing_count | number }}{% if cp.missing_count %} <span class="muted small">({{ cp.missing_pct | stat }}%)</span>{% endif %}</td>
+          <td class="num">{{ cp.unique_count | number }}</td>
+          <td class="small">
+            {% if cp.numeric %}min {{ cp.numeric.min | stat }} · mean {{ cp.numeric.mean | stat }} · max {{ cp.numeric.max | stat }}
+            {% elif cp.dates %}{{ cp.dates.min }} → {{ cp.dates.max }}
+            {% elif cp.boolean %}{{ cp.boolean.true_count | number }} true · {{ cp.boolean.false_count | number }} false
+            {% elif cp.top_values %}top: {{ cp.top_values[0].value }} ({{ cp.top_values[0].count | number }})
+            {% else %}<span class="muted">—</span>{% endif %}
+          </td>
+          {% endif %}
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
 </div>
+
+{% if profile %}
+{% set numeric_cols = profile.columns | selectattr("numeric") | list %}
+{% if numeric_cols %}
+<div class="card">
+  <h2>Numeric statistics</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Column</th><th class="num">Mean</th><th class="num">Std dev</th><th class="num">Min</th><th class="num">25%</th><th class="num">Median</th><th class="num">75%</th><th class="num">Max</th></tr>
+      </thead>
+      <tbody>
+        {% for cp in numeric_cols %}
+        <tr>
+          <td class="mono">{{ cp.column_name }}</td>
+          <td class="num">{{ cp.numeric.mean | stat }}</td>
+          <td class="num">{{ cp.numeric.std | stat }}</td>
+          <td class="num">{{ cp.numeric.min | stat }}</td>
+          <td class="num">{{ cp.numeric.q1 | stat }}</td>
+          <td class="num">{{ cp.numeric.median | stat }}</td>
+          <td class="num">{{ cp.numeric.q3 | stat }}</td>
+          <td class="num">{{ cp.numeric.max | stat }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+{% set text_cols = profile.columns | selectattr("top_values") | list %}
+{% if text_cols %}
+<div class="card">
+  <h2>Categorical values</h2>
+  <div class="value-grid">
+    {% for cp in text_cols %}
+    <div class="value-box">
+      <div class="value-box-title"><span class="mono">{{ cp.column_name }}</span> <span class="muted small">{{ cp.unique_count | number }} unique</span></div>
+      <table>
+        <tbody>
+          {% for v in cp.top_values %}
+          <tr><td>{{ v.value }}</td><td class="num">{{ v.count | number }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+{% endif %}
 
 <div class="card" id="preview">
   <h2>Preview</h2>

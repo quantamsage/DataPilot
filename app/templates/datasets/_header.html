@@ -1,0 +1,23 @@
+<div class="page-header">
+  <div>
+    <p class="small"><a href="/datasets">← Datasets</a></p>
+    <h1>{{ dataset.name }}</h1>
+    <p class="muted">{{ dataset.original_filename }} · uploaded {{ dataset.uploaded_at | datetime }}</p>
+  </div>
+  <form method="post" action="/datasets/{{ dataset.id }}/delete"
+        onsubmit="return confirm('Delete this dataset permanently? This cannot be undone.');">
+    <button type="submit" class="btn btn-danger">Delete dataset</button>
+  </form>
+</div>
+
+<nav class="tabs">
+  <a href="/datasets/{{ dataset.id }}" class="{{ 'active' if active_tab == 'overview' else '' }}">Overview</a>
+  <a href="/datasets/{{ dataset.id }}/quality" class="{{ 'active' if active_tab == 'quality' else '' }}">
+    Data quality
+    {% if profile and profile.issues %}<span class="tab-count">{{ profile.issues | length }}</span>{% endif %}
+  </a>
+</nav>
+
+{% if not profile %}
+<div class="alert alert-error">The data profile could not be generated for this dataset. The preview below is still available.</div>
+{% endif %}
