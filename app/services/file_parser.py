@@ -170,12 +170,16 @@ def detect_and_convert(values: pd.Series) -> tuple[str, pd.Series]:
     Empty strings and common placeholders such as "NA" or "null" are treated as
     missing values.
     """
-    text = values.astype(str).str.strip()
+    raw = values.astype(str)
+    text = raw.str.strip()
     text = text.mask((text == "") | text.str.lower().isin(_MISSING_TOKENS))
     present = text.dropna()
+    # Text columns keep the values exactly as uploaded (only missing markers become NULL);
+    # stripped values are used for type detection only.
+    original = raw.astype(object).where(text.notna(), None)
 
     if present.empty:
-        return "text", text.astype(object)
+        return "text", original
 
     lowered = present.str.lower()
     if lowered.isin(_BOOLEAN_VALUES.keys()).all():
@@ -185,11 +189,11 @@ def detect_and_convert(values: pd.Series) -> tuple[str, pd.Series]:
     if numbers.notna().all():
         # Values like "007" or ZIP codes are identifiers, not numbers.
         if present.str.match(_LEADING_ZERO_RE).any():
-            return "text", text.astype(object)
+            return "text", original
         if present.str.match(_INTEGER_RE).all():
             # Integers beyond 64 bits (e.g. long IDs) would lose precision as floats.
             if not present.map(lambda v: abs(int(v)) <= _INT64_MAX).all():
-                return "text", text.astype(object)
+                return "text", original
             return "integer", pd.to_numeric(text, errors="coerce").astype("Int64")
         return "float", pd.to_numeric(text, errors="coerce").astype("float64")
 
@@ -200,7 +204,7 @@ def detect_and_convert(values: pd.Series) -> tuple[str, pd.Series]:
             fmt = "%Y-%m-%d %H:%M:%S" if has_time else "%Y-%m-%d"
             return "datetime", parsed.dt.strftime(fmt).astype(object).where(parsed.notna(), None)
 
-    return "text", text.astype(object)
+    return "text", original
 
 
 # --------------------------------------------------------------------------- assembly

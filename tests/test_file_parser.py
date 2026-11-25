@@ -130,3 +130,9 @@ def test_detect_types(values: list[str], expected: str) -> None:
 def test_missing_tokens_become_null() -> None:
     _, converted = detect_and_convert(pd.Series(["1", "NA", "n/a", "", "4"]))
     assert converted.isna().tolist() == [False, True, True, True, False]
+
+
+def test_text_values_are_stored_unmodified() -> None:
+    detected, converted = detect_and_convert(pd.Series(["  North", "South ", "", "NA"]))
+    assert detected == "text"
+    assert converted.tolist() == ["  North", "South ", None, None]
