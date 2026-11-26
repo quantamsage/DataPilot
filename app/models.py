@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -46,6 +46,9 @@ class Dataset(Base):
     profile: Mapped["DataProfile | None"] = relationship(
         back_populates="dataset", cascade="all, delete-orphan", uselist=False
     )
+    analyses: Mapped[list["AnalysisHistory"]] = relationship(
+        back_populates="dataset", cascade="all, delete-orphan", passive_deletes=True
+    )
 
 
 class DatasetColumn(Base):
@@ -77,3 +80,27 @@ class DataProfile(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     dataset: Mapped[Dataset] = relationship(back_populates="profile")
+
+
+class AnalysisHistory(Base):
+    """One question asked of a dataset, with the SQL that ran and what it returned."""
+
+    __tablename__ = "analysis_history"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    dataset_id: Mapped[int] = mapped_column(ForeignKey("datasets.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    question: Mapped[str] = mapped_column(Text)
+    # answered | unanswerable | failed | error
+    status: Mapped[str] = mapped_column(String(20))
+    # The validated SQL as shown to the user (reads the `dataset` alias).
+    generated_sql: Mapped[str | None] = mapped_column(Text)
+    # {"columns", "rows", "row_count", "truncated", "row_limit", "duration_ms"}
+    query_results: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    ai_explanation: Mapped[str | None] = mapped_column(Text)
+    error_message: Mapped[str | None] = mapped_column(Text)
+    # Number of SQL generation requests made to the AI for this question.
+    attempt_count: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    dataset: Mapped[Dataset] = relationship(back_populates="analyses")
