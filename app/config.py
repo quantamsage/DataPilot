@@ -3,6 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,9 +20,31 @@ class Settings(BaseSettings):
     preview_page_size: int = 50
     session_https_only: bool = False
 
+    # --- AI analyst (natural language -> SQL) -------------------------------------
+    # Without a key the app still works; the analysis page explains that AI is off.
+    anthropic_api_key: SecretStr = SecretStr("")
+    anthropic_model: str = "claude-opus-5-5"
+    # Effort controls how much the model reasons before answering (low/medium/high/xhigh/max).
+    ai_effort: str = "low"
+    ai_max_tokens: int = Field(default=16000, ge=256)
+    ai_timeout_seconds: float = Field(default=60.0, gt=0)
+    # How many times a rejected or failing query is sent back to the AI for correction.
+    ai_max_corrections: int = Field(default=2, ge=0, le=5)
+    # Rows from the query result included in the explanation prompt.
+    ai_explanation_rows: int = Field(default=50, ge=1, le=500)
+
+    # --- Read-only query execution ------------------------------------------------
+    query_max_rows: int = Field(default=500, ge=1, le=10_000)
+    query_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
+    max_question_length: int = Field(default=1000, ge=10)
+
     @property
     def max_upload_size_bytes(self) -> int:
         return self.max_upload_size_mb * 1024 * 1024
+
+    @property
+    def ai_configured(self) -> bool:
+        return bool(self.anthropic_api_key.get_secret_value().strip())
 
 
 @lru_cache
