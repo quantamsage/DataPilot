@@ -16,6 +16,7 @@
     Data quality
     {% if profile and profile.issues %}<span class="tab-count">{{ profile.issues | length }}</span>{% endif %}
   </a>
+  <a href="/datasets/{{ dataset.id }}/analyze" class="{{ 'active' if active_tab == 'analyze' else '' }}">Ask AI</a>
 </nav>
 
 {% if not profile %}

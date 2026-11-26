@@ -17,7 +17,8 @@ from starlette.middleware.sessions import SessionMiddleware
 from app.config import Settings, get_settings
 from app.database import Databases
 from app.dependencies import NotAuthenticatedError
-from app.routers import auth, dashboard, datasets
+from app.routers import analysis, auth, dashboard, datasets
+from app.services.ai_provider import build_provider
 from app.web import redirect, render
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -36,6 +37,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title=settings.app_name, lifespan=lifespan)
     app.state.settings = settings
     app.state.databases = databases
+    # None when no API key is configured; the analysis page then explains how to enable it.
+    app.state.ai_provider = build_provider(settings)
 
     app.add_middleware(
         SessionMiddleware,
@@ -49,6 +52,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth.router)
     app.include_router(dashboard.router)
     app.include_router(datasets.router)
+    app.include_router(analysis.router)
 
     _register_exception_handlers(app)
     return app

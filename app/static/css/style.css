@@ -149,3 +149,23 @@ td.null { color: var(--muted); font-style: italic; }
 .value-box { border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 .value-box-title { padding: 8px 12px; background: #fafbfc; border-bottom: 1px solid var(--border); }
 .value-box td { white-space: normal; overflow-wrap: anywhere; }
+
+/* AI analysis */
+textarea { font: inherit; padding: 9px 11px; border: 1px solid var(--border); border-radius: 6px; background: #fff; width: 100%; resize: vertical; }
+textarea:focus { outline: 2px solid var(--primary); outline-offset: -1px; }
+textarea:disabled, .btn:disabled { opacity: .55; cursor: not-allowed; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
+.section-title { margin: 8px 0 12px; }
+.examples span { white-space: nowrap; }
+.analysis-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.analysis-question { font-size: 1.05rem; margin: 0; }
+.analysis-meta { display: flex; gap: 10px; align-items: center; }
+.analysis-explanation { white-space: pre-line; margin: 0 0 12px; }
+.result-table { max-height: 420px; overflow: auto; margin-bottom: 6px; }
+.status { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: .75rem; font-weight: 600; background: #eef0f3; color: #475467; }
+.status-answered { background: var(--success-bg); color: var(--success); }
+.status-unanswerable { background: #fff4e0; color: #9a5b00; }
+.status-failed, .status-error { background: var(--danger-bg); color: var(--danger); }
+.sql-details { margin-top: 8px; }
+.sql-details summary { cursor: pointer; color: var(--primary); font-size: .9rem; }
+pre.sql { background: #f6f8fa; border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; overflow-x: auto; font-family: var(--mono); font-size: .85rem; white-space: pre-wrap; word-break: break-word; margin: 8px 0 4px; }

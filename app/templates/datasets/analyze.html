@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}Ask AI · {{ dataset.name }}{% endblock %}
+{% block content %}
+{% include "datasets/_header.html" %}
+
+{% if not ai_configured %}
+<div class="alert alert-info">
+  <strong>AI analysis is not configured.</strong>
+  Add an Anthropic API key to <span class="mono">.env</span> (<span class="mono">ANTHROPIC_API_KEY=…</span>) and restart DataPilot to ask questions about this dataset.
+  The overview and data quality pages work without it.
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>Ask a question</h2>
+  <p class="muted small">
+    The AI writes a read-only SQL query for this dataset only. DataPilot checks and runs the query itself, and every number shown comes from the database.
+  </p>
+  {% for e in errors %}<div class="alert alert-error">{{ e }}</div>{% endfor %}
+  <form method="post" action="/datasets/{{ dataset.id }}/analyze" class="stack" id="ask-form">
+    <label class="sr-only" for="question">Question</label>
+    <textarea id="question" name="question" rows="3" maxlength="{{ max_question_length }}" required
+              placeholder="e.g. Which product generated the most revenue?" {{ "disabled" if not ai_configured }}>{{ question }}</textarea>
+    <div class="actions">
+      <button type="submit" class="btn btn-primary" id="ask-button" {{ "disabled" if not ai_configured }}>Ask</button>
+      <span class="muted small" id="ask-status" role="status" aria-live="polite"></span>
+    </div>
+  </form>
+  <p class="muted small examples">Try: {% for ex in examples %}<span>“{{ ex }}”</span>{% if not loop.last %} · {% endif %}{% endfor %}</p>
+</div>
+
+<h2 class="section-title">Previous questions</h2>
+{% if not history %}
+  <p class="muted">No questions yet. Answers to your questions about this dataset will appear here.</p>
+{% endif %}
+
+{% for item in history %}
+<article class="card analysis" id="analysis-{{ item.id }}">
+  <header class="analysis-head">
+    <h3 class="analysis-question">{{ item.question }}</h3>
+    <div class="analysis-meta">
+      <span class="status status-{{ item.status }}">{{ {"answered": "answered", "unanswerable": "can't answer", "failed": "query failed", "error": "AI unavailable"}[item.status] }}</span>
+      <span class="muted small">{{ item.created_at | datetime }}</span>
+    </div>
+  </header>
+
+  {% if item.ai_explanation %}
+    <p class="analysis-explanation">{{ item.ai_explanation }}</p>
+  {% endif %}
+  {% if item.error_message %}
+    <div class="alert {{ 'alert-info' if item.status == 'answered' else 'alert-error' }}">{{ item.error_message }}</div>
+  {% endif %}
+
+  {% set r = item.query_results %}
+  {% if r %}
+    {% if r.rows %}
+    <div class="table-wrap result-table">
+      <table>
+        <thead><tr>{% for c in r.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+        <tbody>
+          {% for row in r.rows %}
+          <tr>
+            {% for v in row %}
+              {% if v is none %}<td class="null">null</td>
+              {% elif v is number %}<td class="num">{{ v | stat }}</td>
+              {% else %}<td>{{ v }}</td>{% endif %}
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+    <p class="muted small">
+      {{ r.row_count | number }} row{{ "" if r.row_count == 1 else "s" }} returned
+      {% if r.truncated %}· limited to the first {{ r.row_limit | number }} rows{% endif %}
+      · {{ r.duration_ms }} ms
+    </p>
+  {% endif %}
+
+  {% if item.generated_sql %}
+  <details class="sql-details">
+    <summary>SQL query{% if item.attempt_count > 1 %} <span class="muted small">({{ item.attempt_count }} attempts)</span>{% endif %}</summary>
+    <pre class="sql"><code>{{ item.generated_sql }}</code></pre>
+    {% if item.status == "answered" %}<p class="muted small">Runs against this dataset only, read-only. <span class="mono">dataset</span> refers to this dataset's table.</p>{% endif %}
+  </details>
+  {% elif item.attempt_count > 1 %}
+  <p class="muted small">{{ item.attempt_count }} attempts were made.</p>
+  {% endif %}
+</article>
+{% endfor %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Loading state: answering can take several seconds.
+  document.getElementById("ask-form").addEventListener("submit", function () {
+    var button = document.getElementById("ask-button");
+    button.disabled = true;
+    button.textContent = "Analyzing…";
+    document.getElementById("ask-status").textContent = "Writing and running a query. This can take up to a minute.";
+  });
+</script>
+{% endblock %}

@@ -21,6 +21,8 @@ def settings(tmp_path: Path) -> Settings:
         datasets_database_path=tmp_path / "datasets.db",
         max_upload_size_mb=1,
         preview_page_size=10,
+        # Never pick up a real key from the environment or .env in tests.
+        anthropic_api_key="",
     )
 
 

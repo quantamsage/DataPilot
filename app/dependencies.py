@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.database import Databases
 from app.models import User
+from app.services.ai_provider import AIProvider
 from app.services.auth_service import get_user
 
 SESSION_USER_KEY = "user_id"
@@ -48,3 +49,7 @@ def require_user(user: User | None = Depends(get_optional_user)) -> User:
     if user is None:
         raise NotAuthenticatedError()
     return user
+
+
+def get_ai_provider(request: Request) -> AIProvider | None:
+    return request.app.state.ai_provider
