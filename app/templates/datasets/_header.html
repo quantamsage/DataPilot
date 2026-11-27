@@ -6,6 +6,7 @@
   </div>
   <form method="post" action="/datasets/{{ dataset.id }}/delete"
         onsubmit="return confirm('Delete this dataset permanently? This cannot be undone.');">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <button type="submit" class="btn btn-danger">Delete dataset</button>
   </form>
 </div>

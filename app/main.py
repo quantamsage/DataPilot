@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -15,6 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import Settings, get_settings
+from app.csrf import csrf_protect
 from app.database import Databases
 from app.dependencies import NotAuthenticatedError
 from app.routers import analysis, auth, dashboard, datasets
@@ -34,7 +35,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
         databases.dispose()
 
-    app = FastAPI(title=settings.app_name, lifespan=lifespan)
+    # CSRF applies to every route: a new POST handler cannot forget it.
+    app = FastAPI(title=settings.app_name, lifespan=lifespan, dependencies=[Depends(csrf_protect)])
     app.state.settings = settings
     app.state.databases = databases
     # None when no API key is configured; the analysis page then explains how to enable it.

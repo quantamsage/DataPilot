@@ -11,6 +11,7 @@
 <div class="card" style="max-width: 560px">
   {% for e in errors or [] %}<div class="alert alert-error">{{ e }}</div>{% endfor %}
   <form method="post" action="/datasets/upload" enctype="multipart/form-data" class="stack" id="upload-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>File
       <input type="file" name="file" accept="{{ accept }}" required>
     </label>

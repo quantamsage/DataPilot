@@ -1,7 +1,9 @@
 """Shared pytest fixtures: every test gets fresh temporary databases."""
 
+import re
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
@@ -11,6 +13,32 @@ from app.config import Settings
 from app.main import create_app
 
 TEST_PASSWORD = "correct-horse-battery"
+
+_CSRF_META = re.compile(r'<meta name="csrf-token" content="([^"]+)">')
+
+
+class CSRFClient(TestClient):
+    """A TestClient that behaves like a browser submitting the app's own forms.
+
+    POST requests automatically carry the session's CSRF token (read from the
+    page's meta tag, as a real form would carry it in a hidden field). Pass
+    ``csrf=False`` to send a request without it, or ``csrf="..."`` to send a
+    specific token.
+    """
+
+    def csrf_token(self) -> str:
+        page = self.get("/login")  # redirects to the dashboard when logged in
+        match = _CSRF_META.search(page.text)
+        assert match, "CSRF token not found in page"
+        return match.group(1)
+
+    def post(self, url: Any, *args: Any, csrf: bool | str = True, **kwargs: Any):  # type: ignore[override]
+        if csrf is not False:
+            token = csrf if isinstance(csrf, str) else self.csrf_token()
+            headers = dict(kwargs.pop("headers", None) or {})
+            headers.setdefault("X-CSRF-Token", token)
+            kwargs["headers"] = headers
+        return super().post(url, *args, **kwargs)
 
 
 @pytest.fixture
@@ -35,7 +63,7 @@ def app(settings: Settings) -> Iterator[FastAPI]:
 
 @pytest.fixture
 def client(app: FastAPI) -> Iterator[TestClient]:
-    with TestClient(app) as test_client:
+    with CSRFClient(app) as test_client:
         yield test_client
 
 
@@ -61,7 +89,7 @@ def make_client(app: FastAPI) -> Iterator:
     clients: list[TestClient] = []
 
     def _make(email: str) -> TestClient:
-        c = TestClient(app)
+        c = CSRFClient(app)
         clients.append(c)
         assert register(c, email).status_code == 303
         return c

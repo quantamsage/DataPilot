@@ -6,6 +6,7 @@
   <p class="muted">Upload datasets and explore them in minutes.</p>
   {% for e in errors or [] %}<div class="alert alert-error">{{ e }}</div>{% endfor %}
   <form method="post" action="/register" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>Email
       <input type="email" name="email" value="{{ email or '' }}" required autofocus autocomplete="email">
     </label>

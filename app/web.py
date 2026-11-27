@@ -8,6 +8,8 @@ from fastapi import Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from app.csrf import csrf_token
+
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=TEMPLATES_DIR)
 
@@ -63,7 +65,7 @@ def render(
     context: dict[str, Any] | None = None,
     status_code: int = 200,
 ) -> HTMLResponse:
-    ctx: dict[str, Any] = {"flashes": _pop_flashes(request)}
+    ctx: dict[str, Any] = {"flashes": _pop_flashes(request), "csrf_token": csrf_token(request)}
     ctx.update(context or {})
     return templates.TemplateResponse(request, template, ctx, status_code=status_code)
 

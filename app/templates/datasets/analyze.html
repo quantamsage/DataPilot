@@ -18,6 +18,7 @@
   </p>
   {% for e in errors %}<div class="alert alert-error">{{ e }}</div>{% endfor %}
   <form method="post" action="/datasets/{{ dataset.id }}/analyze" class="stack" id="ask-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label class="sr-only" for="question">Question</label>
     <textarea id="question" name="question" rows="3" maxlength="{{ max_question_length }}" required
               placeholder="e.g. Which product generated the most revenue?" {{ "disabled" if not ai_configured }}>{{ question }}</textarea>
