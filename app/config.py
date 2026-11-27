@@ -11,7 +11,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     app_name: str = "DataPilot"
-    secret_key: str = "dev-insecure-secret-change-me"
+    # Signs the session cookie. If unset, a random key is generated at startup
+    # (sessions then end whenever the server restarts).
+    secret_key: SecretStr = SecretStr("")
 
     app_database_path: Path = Path("data/app.db")
     datasets_database_path: Path = Path("data/datasets.db")
@@ -19,6 +21,13 @@ class Settings(BaseSettings):
     max_upload_size_mb: int = 20
     preview_page_size: int = 50
     session_https_only: bool = False
+    session_ttl_hours: int = Field(default=12, ge=1, le=24 * 30)
+
+    # --- Login and registration throttling ---------------------------------------
+    login_max_failures_per_account: int = Field(default=5, ge=1)
+    login_max_failures_per_address: int = Field(default=20, ge=1)
+    login_window_minutes: int = Field(default=15, ge=1)
+    registrations_per_address_per_hour: int = Field(default=10, ge=1)
 
     # --- AI analyst (natural language -> SQL) -------------------------------------
     # Without a key the app still works; the analysis page explains that AI is off.

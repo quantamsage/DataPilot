@@ -3,6 +3,8 @@
 Run with:  uvicorn app.main:create_app --factory --reload
 """
 
+import logging
+import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -20,8 +22,10 @@ from app.database import Databases
 from app.dependencies import NotAuthenticatedError
 from app.routers import analysis, auth, dashboard, datasets
 from app.services.ai_provider import build_provider
+from app.services.rate_limit import LoginThrottle, SlidingWindowLimiter
 from app.web import redirect, render
 
+logger = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).parent / "static"
 
 
@@ -41,13 +45,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.databases = databases
     # None when no API key is configured; the analysis page then explains how to enable it.
     app.state.ai_provider = build_provider(settings)
+    app.state.login_throttle = LoginThrottle(
+        settings.login_max_failures_per_account,
+        settings.login_max_failures_per_address,
+        settings.login_window_minutes * 60,
+    )
+    app.state.registration_limiter = SlidingWindowLimiter(settings.registrations_per_address_per_hour, 3600)
 
+    session_secret = settings.secret_key.get_secret_value()
+    if not session_secret:
+        logger.warning("SECRET_KEY is not set; using a random key, so sessions end when the server restarts.")
+        session_secret = secrets.token_urlsafe(32)
     app.add_middleware(
         SessionMiddleware,
-        secret_key=settings.secret_key,
+        secret_key=session_secret,
         session_cookie="datapilot_session",
         same_site="lax",
         https_only=settings.session_https_only,
+        max_age=settings.session_ttl_hours * 3600,
     )
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
