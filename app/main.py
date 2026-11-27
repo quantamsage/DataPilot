@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
+from app.body_limit import UPLOAD_OVERHEAD_BYTES, BodySizeLimitMiddleware
 from app.config import Settings, get_settings
 from app.csrf import csrf_protect
 from app.database import Databases
@@ -26,6 +27,8 @@ from app.services.rate_limit import LoginThrottle, SlidingWindowLimiter
 from app.web import redirect, render
 
 logger = logging.getLogger(__name__)
+# Ordinary forms (login, questions...) never need more than this.
+FORM_BODY_LIMIT_BYTES = 1024 * 1024
 STATIC_DIR = Path(__file__).parent / "static"
 
 
@@ -63,6 +66,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         same_site="lax",
         https_only=settings.session_https_only,
         max_age=settings.session_ttl_hours * 3600,
+    )
+    # Added last so it runs first: oversized bodies are refused before any parsing.
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        default_limit=FORM_BODY_LIMIT_BYTES,
+        path_limits={"/datasets/upload": settings.max_upload_size_bytes + UPLOAD_OVERHEAD_BYTES},
     )
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 

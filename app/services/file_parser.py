@@ -14,6 +14,7 @@ import csv
 import io
 import re
 import unicodedata
+import zipfile
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from pathlib import PurePath
@@ -23,6 +24,21 @@ import pandas as pd
 SUPPORTED_EXTENSIONS = (".csv", ".xlsx")
 MAX_COLUMNS = 500
 MAX_COLUMN_NAME_LENGTH = 60
+# Shape limits keep one upload from exhausting memory or making every page slow.
+MAX_ROWS = 1_000_000
+MAX_CELLS = 5_000_000
+# Excel's own per-cell limit; longer values are almost always corrupt input.
+MAX_CELL_CHARS = 32_767
+
+# .xlsx files are ZIP archives. These limits reject "zip bombs" (tiny files that
+# expand to gigabytes) before openpyxl unpacks anything.
+MAX_XLSX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024
+MAX_XLSX_ENTRIES = 2_000
+MAX_XLSX_COMPRESSION_RATIO = 200
+
+_ZIP_MAGIC = b"PK\x03\x04"
+_BINARY_SNIFF_BYTES = 64 * 1024
+_MAX_PARSER_MESSAGE = 200
 
 COLUMN_TYPES = ("integer", "float", "boolean", "datetime", "text")
 
@@ -72,8 +88,49 @@ def parse_upload(filename: str, content: bytes) -> ParsedDataset:
     if not content:
         raise DatasetParseError("The uploaded file is empty.")
 
-    raw = _read_csv(content) if extension == ".csv" else _read_excel(content)
+    if extension == ".csv":
+        _check_csv_content(content)
+        raw = _read_csv(content)
+    else:
+        _check_xlsx_archive(content)
+        raw = _read_excel(content)
     return _build_dataset(raw)
+
+
+# --------------------------------------------------------------------------- content checks
+
+
+def _check_csv_content(content: bytes) -> None:
+    """The extension says CSV; make sure the bytes are text, not some other format."""
+    head = content[:_BINARY_SNIFF_BYTES]
+    if head.startswith(_ZIP_MAGIC):
+        raise DatasetParseError("This file is a ZIP/Excel archive, not a CSV file. Upload Excel files with the .xlsx extension.")
+    if b"\x00" in head:
+        raise DatasetParseError("This file appears to be binary, not a CSV text file.")
+
+
+def _check_xlsx_archive(content: bytes) -> None:
+    """Validate the .xlsx ZIP container before openpyxl expands it."""
+    if not content.startswith(_ZIP_MAGIC):
+        raise DatasetParseError("This file is not a valid .xlsx workbook.")
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            entries = archive.infolist()
+    except zipfile.BadZipFile as exc:
+        raise DatasetParseError("This file is not a valid .xlsx workbook.") from exc
+
+    if len(entries) > MAX_XLSX_ENTRIES:
+        raise DatasetParseError("The workbook contains too many internal parts to be processed safely.")
+    total = sum(e.file_size for e in entries)
+    if total > MAX_XLSX_UNCOMPRESSED_BYTES:
+        raise DatasetParseError(
+            f"The workbook expands to more than {MAX_XLSX_UNCOMPRESSED_BYTES // (1024 * 1024)} MB and cannot be processed."
+        )
+    for entry in entries:
+        if entry.compress_size and entry.file_size / entry.compress_size > MAX_XLSX_COMPRESSION_RATIO and entry.file_size > 1024 * 1024:
+            raise DatasetParseError("The workbook is compressed suspiciously well and cannot be processed safely.")
+    if not any(e.filename == "xl/workbook.xml" for e in entries):
+        raise DatasetParseError("This file is not a valid .xlsx workbook.")
 
 
 # --------------------------------------------------------------------------- reading
@@ -109,7 +166,8 @@ def _read_csv(content: bytes) -> pd.DataFrame:
     except pd.errors.EmptyDataError as exc:
         raise DatasetParseError("The file does not contain any data.") from exc
     except (pd.errors.ParserError, ValueError) as exc:
-        raise DatasetParseError(f"The CSV file could not be parsed: {exc}") from exc
+        detail = str(exc).strip().splitlines()[0][:_MAX_PARSER_MESSAGE] if str(exc).strip() else "invalid format"
+        raise DatasetParseError(f"The CSV file could not be parsed: {detail}") from exc
 
 
 def _read_excel(content: bytes) -> pd.DataFrame:
@@ -118,6 +176,16 @@ def _read_excel(content: bytes) -> pd.DataFrame:
     except Exception as exc:  # openpyxl raises many different error types for bad files
         raise DatasetParseError("The Excel file could not be read. Make sure it is a valid .xlsx file.") from exc
     return frame.apply(lambda col: col.map(_excel_value_to_text))
+
+
+def _check_cell_lengths(raw: pd.DataFrame) -> None:
+    for position, name in enumerate(raw.columns):
+        lengths = raw.iloc[:, position].astype(str).str.len()
+        if len(lengths) and lengths.max() > MAX_CELL_CHARS:
+            raise DatasetParseError(
+                f"A value in column “{str(name)[:60]}” is longer than {MAX_CELL_CHARS:,} characters, "
+                "which usually means the file is malformed."
+            )
 
 
 def _excel_value_to_text(value: object) -> str:
@@ -217,6 +285,13 @@ def _build_dataset(raw: pd.DataFrame) -> ParsedDataset:
         raise DatasetParseError("The file does not contain any columns.")
     if raw.shape[1] > MAX_COLUMNS:
         raise DatasetParseError(f"The file has {raw.shape[1]} columns; the maximum is {MAX_COLUMNS}.")
+    if raw.shape[0] > MAX_ROWS:
+        raise DatasetParseError(f"The file has {raw.shape[0]:,} rows; the maximum is {MAX_ROWS:,}.")
+    if raw.shape[0] * raw.shape[1] > MAX_CELLS:
+        raise DatasetParseError(
+            f"The file has {raw.shape[0] * raw.shape[1]:,} cells (rows × columns); the maximum is {MAX_CELLS:,}."
+        )
+    _check_cell_lengths(raw)
 
     original_names = [str(c) for c in raw.columns]
     column_names = sanitize_column_names(original_names)
