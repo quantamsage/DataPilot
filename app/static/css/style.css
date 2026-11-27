@@ -169,3 +169,14 @@ textarea:disabled, .btn:disabled { opacity: .55; cursor: not-allowed; }
 .sql-details { margin-top: 8px; }
 .sql-details summary { cursor: pointer; color: var(--primary); font-size: .9rem; }
 pre.sql { background: #f6f8fa; border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; overflow-x: auto; font-family: var(--mono); font-size: .85rem; white-space: pre-wrap; word-break: break-word; margin: 8px 0 4px; }
+
+/* Charts */
+.chart { margin: 4px 0 16px; }
+.chart-title { font-weight: 600; font-size: .95rem; margin-bottom: 8px; }
+.chart-box { position: relative; height: 300px; }
+.chart-pie .chart-box { height: 320px; max-width: 420px; }
+.chart-box canvas { display: block; }
+@media (max-width: 600px) {
+  .chart-box { height: 240px; }
+  .chart-pie .chart-box { height: 280px; }
+}

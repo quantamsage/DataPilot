@@ -51,6 +51,18 @@
     <div class="alert {{ 'alert-info' if item.status == 'answered' else 'alert-error' }}">{{ item.error_message }}</div>
   {% endif %}
 
+  {% set chart = charts.get(item.id) %}
+  {% if chart %}
+  <figure class="chart chart-{{ chart.type }}" aria-labelledby="chart-title-{{ item.id }}">
+    <figcaption class="chart-title" id="chart-title-{{ item.id }}">{{ chart.title }}</figcaption>
+    <div class="chart-box">
+      <canvas role="img" aria-label="{{ chart.title }}. {{ chart.summary() }}">{{ chart.summary() }}</canvas>
+    </div>
+    <noscript><p class="muted small">Charts need JavaScript. Every value is in the table below.</p></noscript>
+    <script type="application/json" class="chart-data">{{ chart.model_dump() | tojson }}</script>
+  </figure>
+  {% endif %}
+
   {% set r = item.query_results %}
   {% if r %}
     {% if r.rows %}
@@ -92,6 +104,10 @@
 {% endblock %}
 
 {% block scripts %}
+{% if charts %}
+<script src="{{ url_for('static', path='js/vendor/chart.umd.min.js') }}" defer></script>
+<script src="{{ url_for('static', path='js/charts.js') }}" defer></script>
+{% endif %}
 <script>
   // Loading state: answering can take several seconds.
   document.getElementById("ask-form").addEventListener("submit", function () {

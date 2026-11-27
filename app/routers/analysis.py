@@ -11,6 +11,7 @@ from app.models import Dataset, User
 from app.routers.datasets import get_owned_dataset
 from app.services.ai_provider import AIProvider
 from app.services.analysis_service import QuestionError, ask_question, list_history
+from app.services.chart_builder import load_chart_spec
 from app.services.profile_service import get_or_create_profile
 from app.web import redirect, render
 
@@ -36,11 +37,15 @@ def _page(
     question: str = "",
     status_code: int = 200,
 ) -> HTMLResponse:
+    history = list_history(db, user, dataset)
+    # Stored specs are re-validated before rendering; anything invalid renders no chart.
+    charts = {item.id: spec for item in history if (spec := load_chart_spec(item.chart_spec)) is not None}
     context = {
         "user": user,
         "dataset": dataset,
         "profile": get_or_create_profile(db, datasets_engine, dataset),
-        "history": list_history(db, user, dataset),
+        "history": history,
+        "charts": charts,
         "ai_configured": provider is not None,
         "max_question_length": settings.max_question_length,
         "examples": EXAMPLE_QUESTIONS,
