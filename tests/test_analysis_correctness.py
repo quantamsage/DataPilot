@@ -311,3 +311,91 @@ def test_explanation_receives_exact_figures(dataset_env) -> None:
     payload = json.loads(re.search(r"<result>\n(.*?)\n</result>", provider.explanation_calls[0].user_message, re.S).group(1))
     assert payload["rows"] == [[int(SOURCE["Units"].sum())]]
     assert outcome.result.rows == payload["rows"]
+
+
+# ------------------------------------------------------------------ charts match the data
+
+
+def chart_for(env, question: str, query: str, suggestion: dict | None):
+    explanation = {"explanation": "See the chart."}
+    if suggestion is not None:
+        explanation["chart"] = suggestion
+    provider = FakeProvider(sql_replies=[sql(query)], explanation=explanation)
+    outcome = run_analysis(
+        question,
+        provider=provider,
+        schema_context=env["schema"],
+        db_path=env["settings"].datasets_database_path,
+        table_name=env["dataset"].table_name,
+        config=PipelineConfig(max_corrections=0, max_rows=500, timeout_seconds=5, explanation_rows=50),
+    )
+    assert outcome.status == "answered", outcome.error
+    return outcome.chart
+
+
+def test_bar_chart_compares_revenue_across_products(dataset_env) -> None:
+    spec = chart_for(
+        dataset_env,
+        "Compare revenue across products.",
+        "SELECT product, ROUND(SUM(revenue), 2) AS revenue FROM dataset GROUP BY product ORDER BY revenue DESC",
+        {"type": "bar", "label_column": "product", "value_columns": ["revenue"], "title": "Revenue by product"},
+    )
+    expected = SOURCE.groupby("Product")["Revenue"].sum().round(2).sort_values(ascending=False)
+    assert spec.type == "bar" and spec.source == "ai"
+    assert spec.labels == list(expected.index)
+    assert spec.datasets[0].data == pytest.approx(list(expected.values))
+
+
+def test_line_chart_of_monthly_revenue_is_chronological(dataset_env) -> None:
+    spec = chart_for(
+        dataset_env,
+        "How did revenue change month by month?",
+        # Deliberately newest-first: the chart must still run left to right in time.
+        "SELECT strftime('%Y-%m', order_date) AS month, ROUND(SUM(revenue), 2) AS revenue "
+        "FROM dataset GROUP BY month ORDER BY month DESC",
+        {"type": "line", "label_column": "month", "value_columns": ["revenue"], "title": "Monthly revenue"},
+    )
+    months = pd.to_datetime(SOURCE["Order Date"]).dt.strftime("%Y-%m")
+    expected = SOURCE.groupby(months)["Revenue"].sum().round(2).sort_index()
+    assert spec.type == "line"
+    assert spec.labels == list(expected.index)
+    assert spec.datasets[0].data == pytest.approx(list(expected.values))
+
+
+def test_pie_chart_of_revenue_share_by_region(dataset_env) -> None:
+    spec = chart_for(
+        dataset_env,
+        "What share of revenue does each region contribute?",
+        "SELECT region, ROUND(SUM(revenue), 2) AS revenue FROM dataset GROUP BY region ORDER BY revenue DESC",
+        {"type": "pie", "label_column": "region", "value_columns": ["revenue"], "title": "Revenue share by region"},
+    )
+    expected = SOURCE.groupby("Region")["Revenue"].sum().round(2).sort_values(ascending=False)
+    assert spec.type == "pie"
+    assert spec.labels == list(expected.index)
+    assert sum(spec.datasets[0].data) == pytest.approx(SOURCE["Revenue"].sum(), abs=0.05)
+
+
+def test_pie_suggestion_for_too_many_parts_becomes_bar(dataset_env) -> None:
+    # 12 months is far too many slices for a pie; the builder draws bars instead.
+    spec = chart_for(
+        dataset_env,
+        "Revenue share by month?",
+        "SELECT strftime('%m', order_date) AS month_number, COUNT(*) AS orders FROM dataset GROUP BY month_number",
+        {"type": "pie", "label_column": "month_number", "value_columns": ["orders"], "title": ""},
+    )
+    assert spec.type in ("bar", "line") and spec.source == "auto"
+    assert sum(spec.datasets[0].data) == len(SOURCE)
+
+
+def test_category_comparison_with_two_series(dataset_env) -> None:
+    spec = chart_for(
+        dataset_env,
+        "Compare orders and units by category.",
+        "SELECT category, COUNT(*) AS orders, SUM(units) AS units FROM dataset GROUP BY category ORDER BY category",
+        None,  # no suggestion: heuristic chooses
+    )
+    grouped = SOURCE.groupby("Category").agg(orders=("Order ID", "count"), units=("Units", "sum")).sort_index()
+    assert spec.type == "bar" and spec.source == "auto"
+    assert [d.label for d in spec.datasets] == ["Orders", "Units"]
+    assert spec.datasets[0].data == list(map(float, grouped["orders"]))
+    assert spec.datasets[1].data == list(map(float, grouped["units"]))
