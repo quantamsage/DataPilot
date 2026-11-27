@@ -77,9 +77,10 @@ class ChartSpec(BaseModel):
 
     def summary(self) -> str:
         """A one-sentence text alternative for screen readers."""
-        kind = {"bar": "Bar chart", "line": "Line chart", "pie": "Pie chart"}[self.type]
-        series = ", ".join(d.label for d in self.datasets)
-        return f"{kind} of {series} across {len(self.labels)} {self.x_title or 'categories'}. Exact values are in the table."
+        kind, unit = {"bar": ("Bar chart", "bars"), "line": ("Line chart", "points"), "pie": ("Pie chart", "slices")}[self.type]
+        series = " and ".join(d.label for d in self.datasets)
+        count = len(self.labels) * (len(self.datasets) if self.type == "bar" else 1)
+        return f"{kind} of {series} by {self.x_title}, {count} {unit}. Exact values are in the table."
 
 
 class ChartRejected(ValueError):

@@ -53,7 +53,7 @@ def test_bar_chart_rendered_with_data_block(auth_client: TestClient, provider: F
     assert spec["datasets"][0]["data"] == [40.0, 33.25, 25.0]
     # Same numbers as the results table, which stays as the accessible view.
     assert "<th>revenue</th>" in page
-    assert 'role="img"' in page and "Bar chart of Revenue across 3 Product" in page
+    assert 'role="img"' in page and "Bar chart of Revenue by Product, 3 bars" in page
     assert "/static/js/vendor/chart.umd.min.js" in page and "/static/js/charts.js" in page
     assert "cdn" not in page.lower()
 

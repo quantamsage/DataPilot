@@ -194,7 +194,7 @@ def test_stored_spec_round_trip_and_rejection() -> None:
 
 def test_summary_text() -> None:
     spec = build_chart(*PRODUCTS, suggest("bar", "product", ["revenue"]))
-    assert spec.summary() == "Bar chart of Revenue across 3 Product. Exact values are in the table."
+    assert spec.summary() == "Bar chart of Revenue by Product, 3 bars. Exact values are in the table."
 
 
 def test_spec_never_contains_code_fields() -> None:
