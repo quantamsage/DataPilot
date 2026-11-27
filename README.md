@@ -3,7 +3,7 @@
 An AI-powered data analysis platform: upload CSV and Excel files, explore them,
 check their quality, and ask questions about them in natural language.
 
-**Current status: Phase 3** (AI-powered natural language to SQL).
+**Current status: Phase 4** (automatic data visualization).
 
 ## Features
 
@@ -69,6 +69,39 @@ explanation call fails, the real results are still shown.
 
 Without an API key the app works as before, and the Ask AI tab explains how to
 enable the feature.
+
+### Phase 4: automatic data visualization
+
+Answers that compare categories or show change over time get a chart between the
+explanation and the result table: a **bar**, **line** or **pie** chart drawn with
+Chart.js. Charts are kept with each answer in your history.
+
+How a chart is chosen:
+
+1. Along with its explanation, the AI may *suggest* a chart: a type (`bar`, `line`,
+   `pie` or `none`), which result column holds the labels, which 1-3 numeric
+   columns to plot, and a title. It never writes chart code, HTML or JavaScript.
+2. DataPilot's chart builder (`services/chart_builder.py`) checks the suggestion
+   against the actual result:
+   - **bar**: a label column plus 1-3 numeric columns, 2-50 rows;
+   - **line**: labels must be dates/periods (`2024-01`, `2024-01-05`, `2024-Q1`) or
+     numbers; points are drawn in chronological/numeric order; 2-500 rows;
+   - **pie**: only for shares of one whole: a single numeric column, 3-6 slices,
+     every value present and non-negative.
+3. If the suggestion doesn't fit the data (unknown column, text where a number is
+   needed, too many slices...), the builder falls back to a simple rule: the first
+   text or date column becomes the labels and the numeric columns the values, as a
+   line for dates or a bar otherwise. The fallback never picks a pie.
+4. No chart is drawn for single numbers, one-row results, results without a
+   category column, or when the AI says a chart wouldn't help.
+
+The builder produces a small fixed-format description (labels, series, axis titles)
+built from the query rows, so every plotted value is a value from the table below
+it. The page embeds that description as JSON data, and `static/js/charts.js` turns it
+into a Chart.js configuration. Chart.js 4.4.1 is bundled in `static/js/vendor`, so no
+script is loaded from a CDN. Colours come from a fixed palette checked for
+colour-vision deficiencies; each chart has a text alternative, and the table always
+remains the exact, accessible view of the data.
 
 ## Getting started
 
@@ -151,8 +184,10 @@ app/
     query_executor.py    Read-only, single-table, time- and row-limited execution
     analysis_pipeline.py Prompts, NL -> SQL -> results -> explanation, correction loop
     analysis_service.py  Runs questions for a user's dataset and stores history
+    chart_builder.py     Validates chart suggestions, builds chart specs from results
   templates/           Jinja2 templates
   static/css/          Stylesheet
+  static/js/           charts.js renderer; vendor/ holds Chart.js 4.4.1 (MIT)
 tests/                 pytest suite
 ```
 
@@ -235,6 +270,14 @@ including any surrounding spaces. Nothing else in the data is modified.
   to `AI_TIMEOUT_SECONDS` per AI call, with SDK retries).
 - On Python 3.10 SQLite's per-value size limit can't be lowered, so a query that builds
   very large strings is only stopped by the time limit.
+- Charts show at most three series and 50 bars (500 line points). Larger results are
+  shown as a table only. Scatter plots, stacked bars and dual axes are not supported.
+- The AI's chart choice is a hint: when it doesn't fit the data, the simple fallback
+  rule may pick a less ideal chart, or none.
+- Charts need JavaScript. Without it, the table below each answer has every value.
+- New columns added in later phases (such as the chart column) are added to existing
+  databases automatically at startup only if they are optional; DataPilot has no
+  general migration tool.
 
 - Ambiguous dates such as `01/02/2024` are read month-first.
 - Numbers with thousands separators (`1,234`) are detected as text. The quality page flags them.
