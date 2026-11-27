@@ -246,3 +246,84 @@ def test_explanation_prompt_marks_truncation(env) -> None:
     outcome = ask(env, provider, config=config)
     assert outcome.result.truncated
     assert _payload(provider.explanation_calls[0].user_message, "result")["truncated"] is True
+
+
+# ------------------------------------------------------------------ chart suggestions
+
+
+BY_PRODUCT = "SELECT product, SUM(revenue) AS total FROM dataset GROUP BY product ORDER BY total DESC"
+BY_MONTH = "SELECT strftime('%Y-%m', order_date) AS month, SUM(revenue) AS total FROM dataset GROUP BY month ORDER BY month DESC"
+
+
+def chart(type_: str, label: str = "", values: list[str] | None = None, title: str = "") -> dict:
+    return {"type": type_, "label_column": label, "value_columns": values or [], "title": title}
+
+
+def test_ai_chart_suggestion_is_built_from_real_rows(env) -> None:
+    provider = FakeProvider(
+        sql_replies=[sql(BY_PRODUCT)],
+        explanation={"explanation": "Gadget leads.", "chart": chart("bar", "product", ["total"], "Revenue by product")},
+    )
+    outcome = ask(env, provider)
+    assert outcome.chart is not None
+    assert outcome.chart.source == "ai" and outcome.chart.type == "bar"
+    assert outcome.chart.title == "Revenue by product"
+    assert outcome.chart.labels == ["Gadget", "Widget", "Gizmo"]
+    assert outcome.chart.datasets[0].data == [250.0, 150.0, 75.0]
+
+
+def test_line_chart_points_are_chronological(env) -> None:
+    provider = FakeProvider(
+        sql_replies=[sql(BY_MONTH)],
+        explanation={"explanation": "Revenue by month.", "chart": chart("line", "month", ["total"])},
+    )
+    outcome = ask(env, provider)
+    assert outcome.chart.type == "line"
+    assert outcome.chart.labels == ["2024-01", "2024-02"]
+    assert outcome.chart.datasets[0].data == [350.0, 125.0]
+
+
+@pytest.mark.parametrize(
+    "bad_chart",
+    [
+        "make it a bar chart",
+        {"type": "bar", "label_column": "product", "value_columns": ["revenue_in_usd"], "title": ""},
+        {"type": "pie", "label_column": "total", "value_columns": ["product"], "title": ""},
+        {"type": "<script>", "label_column": "product", "value_columns": ["total"], "title": ""},
+        {"type": "bar", "label_column": "product"},
+    ],
+)
+def test_malformed_or_invalid_suggestion_keeps_explanation_and_falls_back(env, bad_chart) -> None:
+    provider = FakeProvider(sql_replies=[sql(BY_PRODUCT)], explanation={"explanation": "Gadget leads.", "chart": bad_chart})
+    outcome = ask(env, provider)
+    assert outcome.status == "answered" and outcome.explanation == "Gadget leads."
+    assert outcome.error is None
+    assert outcome.chart is not None and outcome.chart.source == "auto" and outcome.chart.type == "bar"
+
+
+def test_ai_can_decline_a_chart(env) -> None:
+    provider = FakeProvider(sql_replies=[sql(BY_PRODUCT)], explanation={"explanation": "x", "chart": chart("none")})
+    assert ask(env, provider).chart is None
+
+
+def test_chart_built_even_when_explanation_fails(env) -> None:
+    provider = FakeProvider(sql_replies=[sql(BY_PRODUCT)], explanation=AIProviderError("overloaded"))
+    outcome = ask(env, provider)
+    assert outcome.explanation is None and "explanation is unavailable" in outcome.error
+    assert outcome.chart is not None and outcome.chart.source == "auto"
+
+
+def test_no_chart_for_single_value_or_failures(env) -> None:
+    single = FakeProvider(sql_replies=[sql("SELECT SUM(revenue) AS total FROM dataset")])
+    assert ask(env, single).chart is None
+    refused = FakeProvider(sql_replies=[cannot("No such column.")])
+    assert ask(env, refused).chart is None
+
+
+def test_explanation_request_asks_for_chart_hint(env) -> None:
+    provider = FakeProvider(sql_replies=[sql(BY_PRODUCT)])
+    ask(env, provider)
+    call = provider.explanation_calls[0]
+    assert "chart" in call.schema["required"]
+    assert call.schema["properties"]["chart"]["properties"]["type"]["enum"] == ["bar", "line", "pie", "none"]
+    assert "never invent columns" in call.system
