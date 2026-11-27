@@ -101,6 +101,8 @@ class AnalysisHistory(Base):
     error_message: Mapped[str | None] = mapped_column(Text)
     # Number of SQL generation requests made to the AI for this question.
     attempt_count: Mapped[int] = mapped_column(Integer, default=1)
+    # Serialized app.services.chart_builder.ChartSpec, or NULL when no chart fits.
+    chart_spec: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     dataset: Mapped[Dataset] = relationship(back_populates="analyses")

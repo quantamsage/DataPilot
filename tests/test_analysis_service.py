@@ -117,3 +117,64 @@ def test_rejects_long_questions_and_normalizes_whitespace() -> None:
     with pytest.raises(QuestionError, match="at most 10"):
         clean_question("x" * 11, 10)
     assert clean_question("  top   5\nproducts ", 100) == "top 5 products"
+
+
+# ------------------------------------------------------------------ charts
+
+
+def test_chart_spec_round_trips_through_history(db, databases, settings) -> None:
+    from app.services.chart_builder import load_chart_spec
+
+    alice = _user(db, "alice@example.com")
+    dataset = create_dataset(db, databases.datasets_engine, alice, "sales.csv", SALES_CSV)
+    provider = FakeProvider(
+        sql_replies=[sql("SELECT product, SUM(units_sold) AS units FROM dataset GROUP BY product ORDER BY product")],
+        explanation={
+            "explanation": "Units per product.",
+            "chart": {"type": "bar", "label_column": "product", "value_columns": ["units"], "title": "Units by product"},
+        },
+    )
+    entry = _ask(db, databases, settings, alice, dataset, provider)
+    db.expire_all()
+    stored = db.get(AnalysisHistory, entry.id)
+    spec = load_chart_spec(stored.chart_spec)
+    assert spec is not None and spec.type == "bar" and spec.title == "Units by product"
+    assert spec.labels == ["Gadget", "Gizmo", "Widget"]
+    assert spec.datasets[0].data == [4.0, 7.0, 10.0]
+
+
+def test_no_chart_stored_for_refusals(db, databases, settings) -> None:
+    alice = _user(db, "alice@example.com")
+    dataset = create_dataset(db, databases.datasets_engine, alice, "sales.csv", SALES_CSV)
+    entry = _ask(db, databases, settings, alice, dataset, FakeProvider(sql_replies=[cannot("No profit column.")]))
+    assert entry.chart_spec is None
+
+
+def test_existing_database_gains_chart_column(tmp_path) -> None:
+    """A database created before charts existed is upgraded in place, keeping its rows."""
+    import sqlite3
+
+    from app.database import add_missing_columns
+
+    app_db = tmp_path / "old_app.db"
+    dbs = Databases(app_db, tmp_path / "old_datasets.db")
+    dbs.create_tables()
+    dbs.dispose()
+    # Simulate the Phase 3 schema: analysis_history without chart_spec.
+    conn = sqlite3.connect(app_db)
+    conn.execute("ALTER TABLE analysis_history DROP COLUMN chart_spec")
+    conn.execute("INSERT INTO users (email, password_hash, created_at) VALUES ('a@b.co', 'x', '2026-01-01')")
+    conn.execute("INSERT INTO datasets (user_id, name, original_filename, table_name, row_count, column_count, uploaded_at) "
+                 "VALUES (1, 'd', 'd.csv', 'ds_" + "0" * 32 + "', 1, 1, '2026-01-01')")
+    conn.execute("INSERT INTO analysis_history (dataset_id, user_id, question, status, attempt_count, created_at) "
+                 "VALUES (1, 1, 'old question', 'answered', 1, '2026-01-01')")
+    conn.commit()
+    conn.close()
+
+    upgraded = Databases(app_db, tmp_path / "old_datasets.db")
+    upgraded.create_tables()
+    with upgraded.session_factory() as session:
+        old = session.query(AnalysisHistory).one()
+        assert old.question == "old question" and old.chart_spec is None
+    assert add_missing_columns(upgraded.app_engine) == []  # idempotent
+    upgraded.dispose()

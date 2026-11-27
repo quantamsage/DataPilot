@@ -74,6 +74,7 @@ def ask_question(
         ai_explanation=outcome.explanation,
         error_message=outcome.error,
         attempt_count=_attempts_made(outcome),
+        chart_spec=outcome.chart.model_dump() if outcome.chart is not None else None,
     )
     db.add(entry)
     db.commit()
