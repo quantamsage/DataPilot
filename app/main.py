@@ -19,14 +19,24 @@ from starlette.middleware.sessions import SessionMiddleware
 from app.body_limit import UPLOAD_OVERHEAD_BYTES, BodySizeLimitMiddleware
 from app.config import Settings, get_settings
 from app.csrf import csrf_protect
+from app.security_headers import add_security_headers, apply_security_headers
 from app.database import Databases
 from app.dependencies import NotAuthenticatedError
 from app.routers import analysis, auth, dashboard, datasets
 from app.services.ai_provider import build_provider
 from app.services.rate_limit import LoginThrottle, SlidingWindowLimiter
-from app.web import redirect, render
+from app.web import redirect, render, templates
 
 logger = logging.getLogger(__name__)
+
+_ERROR_MESSAGES = {
+    400: "The request contained invalid parameters.",
+    404: "The page you were looking for could not be found.",
+    405: "This action is not available here.",
+    413: "The request is too large.",
+    429: "Too many requests. Please wait a moment and try again.",
+    500: "Something went wrong on our side. The problem has been logged; please try again.",
+}
 # Ordinary forms (login, questions...) never need more than this.
 FORM_BODY_LIMIT_BYTES = 1024 * 1024
 STATIC_DIR = Path(__file__).parent / "static"
@@ -67,6 +77,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         https_only=settings.session_https_only,
         max_age=settings.session_ttl_hours * 3600,
     )
+    app.middleware("http")(add_security_headers)
     # Added last so it runs first: oversized bodies are refused before any parsing.
     app.add_middleware(
         BodySizeLimitMiddleware,
@@ -100,11 +111,26 @@ def _register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, exc: StarletteHTTPException) -> HTMLResponse:
-        messages = {404: "The page you were looking for could not be found."}
-        message = messages.get(exc.status_code, str(exc.detail))
+        if exc.status_code == 403 and exc.detail:
+            message = str(exc.detail)  # our own user-facing explanation (e.g. CSRF)
+        else:
+            message = _ERROR_MESSAGES.get(exc.status_code, "The request could not be completed.")
         return render(
             request,
             "error.html",
             {"status_code": exc.status_code, "message": message},
             status_code=exc.status_code,
         )
+
+    @app.exception_handler(Exception)
+    async def unexpected_error(request: Request, exc: Exception) -> HTMLResponse:
+        # Full details go to the server log only; users never see stack traces,
+        # SQL, file paths or internal table names.
+        logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+        response = templates.TemplateResponse(
+            request,
+            "error.html",
+            {"status_code": 500, "message": _ERROR_MESSAGES[500], "flashes": [], "csrf_token": ""},
+            status_code=500,
+        )
+        return apply_security_headers(request, response)
