@@ -1,32 +1,31 @@
 # DataPilot
 
-An AI-powered data analysis platform: upload CSV and Excel files, explore them,
-check their quality, and ask questions about them in natural language.
+An AI-powered data analysis platform. Upload CSV and Excel files, explore and
+profile them, check their data quality, and ask questions about them in plain
+English. DataPilot writes and runs the SQL, explains the real results and
+draws a chart when one helps.
 
-**Current status: Phase 4** (automatic data visualization).
+**Status: complete** (all five development phases).
 
 ## Features
 
-### Phase 1: foundation and dataset management
+**Accounts**
+- Registration, login and logout. Each user only ever sees their own datasets,
+  analyses and history.
 
-- User registration, login and logout (bcrypt password hashes, signed session cookie).
-- Upload CSV (encoding and `, ; tab |` delimiter detection) and Excel `.xlsx` (first sheet).
-- Automatic column type detection: integer, float, boolean, datetime, text.
-- Each upload stored in its own isolated SQLite table.
-- Dataset list, dashboard, metadata/column view, paginated preview and deletion.
-- Every dataset lookup is restricted to its owner on the server.
+**Datasets**
+- Upload CSV (encoding and `, ; tab |` delimiter detection) or Excel `.xlsx` (first sheet).
+- Column names are cleaned into SQL-safe `snake_case`, and the original headers are kept.
+- Column types are detected automatically: integer, float, boolean, datetime, text.
+- Each upload is stored in its own isolated SQLite table.
+- Dashboard, dataset list, metadata and column view, paginated preview, deletion.
 
-### Phase 2: data profiling and quality analysis
-
-All profiling and quality checks are deterministic Pandas code. No AI is involved, and the
-uploaded data is never modified.
-
-- **Automatic profiling at upload**: record and column counts, missing values per column,
-  duplicate records, numeric statistics (mean, standard deviation, min, quartiles, max),
-  date ranges, true/false counts, and unique counts with the top values for text columns.
-- **Data quality page** (`/datasets/{id}/quality`): each finding has a severity
-  (high, medium, low or info), the affected columns, the supporting statistics, a short
-  explanation and a recommendation. Checks:
+**Profiling and data quality** — deterministic Pandas code, no AI, data never modified
+- Every upload is profiled: record and column counts, missing values per column,
+  duplicate rows, numeric statistics (mean, std, min, quartiles, max), date ranges,
+  true/false counts, unique counts and top values.
+- The Data Quality page lists each finding with a severity, the affected columns,
+  the supporting statistics, an explanation and a recommendation:
 
   | Check | Rule |
   | --- | --- |
@@ -35,73 +34,40 @@ uploaded data is never modified.
   | Duplicate records | Exact copies of an earlier row (≥ 10% of rows is high) |
   | Outliers | Outside 1.5 × IQR, for numeric columns with at least 8 values |
   | Mixed numbers and text | Text column where ≥ 50% of values are numeric |
-  | Formatted numbers | Numbers with thousands separators, currency symbols or `%` |
-  | Inconsistent dates | Text column of mostly dates with invalid or differently formatted entries |
+  | Formatted numbers | Thousands separators, currency symbols or `%` |
+  | Inconsistent dates | Mostly-date text column with invalid or differently formatted entries |
   | Whitespace | Values with leading or trailing spaces |
   | Inconsistent capitalisation | Categories differing only by case (`North` / `north`) |
   | Constant column | Only one distinct value |
   | Identifier / high cardinality | Unique per row (ID-like), or ≥ 90% unique free text |
 
-- Profiles are stored as versioned JSON in `data_profiles`. Datasets uploaded before
-  profiling existed, or under an older profile version, are profiled automatically
-  the first time they are viewed. If profiling fails, the upload still succeeds.
-
-### Phase 3: AI analyst (natural language to SQL)
-
-Each dataset has an **Ask AI** tab (`/datasets/{id}/analyze`):
-
+**AI analyst** (`Ask AI` tab on each dataset)
 1. You ask a question, e.g. *"Which product generated the most revenue?"*
-2. The AI (Claude, via the Anthropic API) receives the question and a description
-   of **this dataset only**: column names, types and profile summaries. It returns
-   a single SQL query, or says the question can't be answered from these columns.
-3. DataPilot validates the SQL and runs it itself on a read-only connection (see
-   *Security model of the SQL layer* below).
-4. If the query is rejected or fails, the error is sent back to the AI for a
-   correction, at most `AI_MAX_CORRECTIONS` times (default 2).
-5. The actual result rows are sent to the AI for a short plain-language explanation.
-6. The page shows the question, the explanation, the result table and the SQL that
-   ran, which you can expand. Every question is saved in your history for that dataset.
+2. Claude receives the question and a description of **this dataset only** (column
+   names, types, profile summaries). It returns one SQL query, or says the
+   question can't be answered from these columns.
+3. DataPilot validates the SQL and runs it itself on a read-only connection.
+4. A rejected or failing query goes back to the AI with the error, at most
+   `AI_MAX_CORRECTIONS` times (default 2).
+5. The real result rows go to the AI for a short explanation. If the query
+   failed, DataPilot reports that itself instead of asking the AI to describe
+   results that don't exist.
+6. The page shows the question, explanation, chart, result table and expandable
+   SQL. Every question is kept in the dataset's history.
 
-All numbers come from SQLite. The AI is told not to invent or calculate figures,
-and it never sees the database. If the query fails, DataPilot reports the failure
-itself rather than asking the AI to describe results that don't exist. If the
-explanation call fails, the real results are still shown.
+All numbers come from SQLite; the AI never sees the database. Without an API key,
+everything else works and the Ask AI tab explains how to enable it.
 
-Without an API key the app works as before, and the Ask AI tab explains how to
-enable the feature.
-
-### Phase 4: automatic data visualization
-
-Answers that compare categories or show change over time get a chart between the
-explanation and the result table: a **bar**, **line** or **pie** chart drawn with
-Chart.js. Charts are kept with each answer in your history.
-
-How a chart is chosen:
-
-1. Along with its explanation, the AI may *suggest* a chart: a type (`bar`, `line`,
-   `pie` or `none`), which result column holds the labels, which 1-3 numeric
-   columns to plot, and a title. It never writes chart code, HTML or JavaScript.
-2. DataPilot's chart builder (`services/chart_builder.py`) checks the suggestion
-   against the actual result:
-   - **bar**: a label column plus 1-3 numeric columns, 2-50 rows;
-   - **line**: labels must be dates/periods (`2024-01`, `2024-01-05`, `2024-Q1`) or
-     numbers; points are drawn in chronological/numeric order; 2-500 rows;
-   - **pie**: only for shares of one whole: a single numeric column, 3-6 slices,
-     every value present and non-negative.
-3. If the suggestion doesn't fit the data (unknown column, text where a number is
-   needed, too many slices...), the builder falls back to a simple rule: the first
-   text or date column becomes the labels and the numeric columns the values, as a
-   line for dates or a bar otherwise. The fallback never picks a pie.
-4. No chart is drawn for single numbers, one-row results, results without a
-   category column, or when the AI says a chart wouldn't help.
-
-The builder produces a small fixed-format description (labels, series, axis titles)
-built from the query rows, so every plotted value is a value from the table below
-it. The page embeds that description as JSON data, and `static/js/charts.js` turns it
-into a Chart.js configuration. Chart.js 4.4.1 is bundled in `static/js/vendor`, so no
-script is loaded from a CDN. Colours come from a fixed palette checked for
-colour-vision deficiencies; each chart has a text alternative, and the table always
-remains the exact, accessible view of the data.
+**Charts**
+- The AI may *suggest* a bar, line or pie chart (type, label column, 1–3 value
+  columns, title). It never writes chart code.
+- `services/chart_builder.py` checks the suggestion against the actual results:
+  - **bar:** 2–50 rows;
+  - **line:** date, period or numeric labels in chronological order, 2–500 rows;
+  - **pie:** 3–6 non-negative parts of one whole.
+- If the suggestion doesn't fit, a simple rule picks a bar or line chart, or no chart.
+- Charts are drawn with a vendored Chart.js 4.4.1 (no CDN) from JSON data. Each
+  has a text alternative, and the table always holds every value.
 
 ## Getting started
 
@@ -115,48 +81,73 @@ python -m venv .venv
 source .venv/bin/activate
 
 pip install -r requirements.txt
-cp .env.example .env        # then set SECRET_KEY, and ANTHROPIC_API_KEY for the AI analyst
-uvicorn app.main:create_app --factory --reload
+cp .env.example .env
 ```
 
-Open http://127.0.0.1:8000, create an account, and upload a file.
-
-To enable the AI analyst, put an Anthropic API key in `.env` (`ANTHROPIC_API_KEY=...`)
-and restart. The default model is `claude-opus-5-5` with `AI_EFFORT=low`; both are
-configurable. Requests use structured JSON output and Anthropic's server-side refusal
-fallback.
-
-Run the tests:
+Set `SECRET_KEY` in `.env`:
 
 ```bash
-python -m pytest
+python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-Tests use temporary databases and never touch `data/`. The AI is replaced by a scripted
-fake (`tests/fakes.py`), so no API key is needed and nothing is billed.
+Without one, a random key is generated at startup and everyone is logged out
+whenever the server restarts.
+
+Then start the app:
+
+```bash
+uvicorn app.main:create_app --factory
+```
+
+Open http://127.0.0.1:8000, create an account and upload a file. Databases are
+created under `data/` on first start.
+
+### Demo data
+
+`samples/` contains two deterministic datasets:
+
+- `sales.csv` — 241 orders across 2025: products, regions, channels, units,
+  prices, discounts and revenue. It has deliberately planted problems for the
+  Data Quality page: missing values, a duplicate row, an outlier and stray
+  whitespace.
+- `employees.xlsx` — 60 employees with text, integer, date and boolean columns.
+
+Questions to try on `sales.csv`: *"What was the total revenue by product?"*,
+*"What was the revenue per month?"*, *"What share of orders came from each channel?"*
+
+### Enabling the AI analyst
+
+Put an Anthropic API key in `.env` (`ANTHROPIC_API_KEY=...`) and restart. The
+default model is `claude-opus-5-5` with `AI_EFFORT=low`; both are configurable.
+Requests use structured JSON output and the API's server-side refusal fallback.
 
 ## Configuration
 
-All settings come from environment variables or `.env` (see `.env.example`):
+Settings come from environment variables or `.env` (see `.env.example`).
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `SECRET_KEY` | dev value | Signs session cookies. **Set it in production.** |
-| `APP_DATABASE_PATH` | `data/app.db` | Users and dataset metadata |
+| `SECRET_KEY` | random per start | Signs session cookies. **Set it** so logins survive restarts |
+| `APP_DATABASE_PATH` | `data/app.db` | Users, sessions, dataset metadata, history |
 | `DATASETS_DATABASE_PATH` | `data/datasets.db` | Uploaded dataset tables |
-| `MAX_UPLOAD_SIZE_MB` | `20` | Upload size limit |
+| `MAX_UPLOAD_SIZE_MB` | `20` | Upload size limit (enforced while the body streams) |
 | `PREVIEW_PAGE_SIZE` | `50` | Rows per preview page |
-| `SESSION_HTTPS_ONLY` | `false` | Mark the session cookie `Secure` |
-| `ANTHROPIC_API_KEY` | empty | Enables the AI analyst. Empty = feature off |
-| `ANTHROPIC_MODEL` | `claude-opus-5-5` | Claude model used for SQL and explanations |
-| `AI_EFFORT` | `low` | Reasoning effort: `low`, `medium`, `high`, `xhigh`, `max` |
+| `SESSION_HTTPS_ONLY` | `false` | Mark the session cookie `Secure` (set `true` behind HTTPS) |
+| `SESSION_TTL_HOURS` | `12` | How long a login lasts |
+| `LOGIN_MAX_FAILURES_PER_ACCOUNT` | `5` | Failed logins allowed per account per window |
+| `LOGIN_MAX_FAILURES_PER_ADDRESS` | `20` | Failed logins allowed per client address per window |
+| `LOGIN_WINDOW_MINUTES` | `15` | Throttling window |
+| `REGISTRATIONS_PER_ADDRESS_PER_HOUR` | `10` | New accounts allowed per client address |
+| `ANTHROPIC_API_KEY` | empty | Enables the AI analyst; empty = feature off |
+| `ANTHROPIC_MODEL` | `claude-opus-5-5` | Model for SQL and explanations |
+| `AI_EFFORT` | `low` | `low`, `medium`, `high`, `xhigh` or `max` |
 | `AI_MAX_TOKENS` | `16000` | Output token limit per AI request |
-| `AI_TIMEOUT_SECONDS` | `60` | Timeout for each AI request |
-| `AI_MAX_CORRECTIONS` | `2` | Times a rejected/failed query is sent back for correction (0–5) |
+| `AI_TIMEOUT_SECONDS` | `60` | Timeout per AI request |
+| `AI_MAX_CORRECTIONS` | `2` | Correction attempts for a rejected or failed query (0–5) |
 | `AI_EXPLANATION_ROWS` | `50` | Result rows included in the explanation request |
 | `QUERY_MAX_ROWS` | `500` | Maximum rows a query may return |
 | `QUERY_TIMEOUT_SECONDS` | `5` | Queries running longer are stopped |
-| `MAX_QUESTION_LENGTH` | `1000` | Maximum question length in characters |
+| `MAX_QUESTION_LENGTH` | `1000` | Maximum question length |
 
 ## Architecture
 
@@ -164,129 +155,192 @@ All settings come from environment variables or `.env` (see `.env.example`):
 app/
   main.py              App factory: settings, databases, middleware, routers, error handlers
   config.py            Settings (pydantic-settings)
-  database.py          SQLite engines + session factory
-  models.py            ORM models: User, Dataset, DatasetColumn, DataProfile, AnalysisHistory
-  schemas.py           Pydantic form/result schemas
-  security.py          Password hashing
-  dependencies.py      DB session, current user, settings dependencies
+  database.py          SQLite engines, session factory, additive column upgrades
+  models.py            User, UserSession, Dataset, DatasetColumn, DataProfile, AnalysisHistory
+  csrf.py              Session-bound CSRF tokens (application-wide dependency)
+  body_limit.py        Streaming request-size limits (ASGI middleware)
+  security_headers.py  CSP and other response headers
+  security.py          bcrypt password hashing
+  dependencies.py      DB session, current user, settings, rate limiters
   web.py               Template rendering, flash messages, filters
-  routers/             Thin HTTP handlers (auth, dashboard, datasets, analysis)
+  routers/             Thin HTTP handlers: auth, dashboard, datasets, analysis
   services/
-    auth_service.py      Registration and authentication
-    file_parser.py       CSV/Excel reading, column naming, type detection
-    dataset_storage.py   Create/read/drop dynamic dataset tables
+    auth_service.py      Registration, authentication, server-side sessions
+    rate_limit.py        Sliding-window login and registration throttling
+    file_parser.py       CSV/Excel validation and reading, column naming, type detection
+    dataset_storage.py   Create, read and drop the per-dataset tables
     dataset_service.py   Upload orchestration, ownership checks, preview, deletion
-    profiling.py         Pandas column/dataset profiling
-    data_quality.py      Deterministic data-quality checks
-    profile_service.py   Store profiles; lazy (re)profiling of existing datasets
+    profiling.py         Pandas profiling
+    data_quality.py      Deterministic quality checks
+    profile_service.py   Stored profiles and lazy re-profiling
     ai_provider.py       AIProvider interface + Anthropic implementation
     sql_validator.py     Parser-based validation of AI-generated SQL
     query_executor.py    Read-only, single-table, time- and row-limited execution
-    analysis_pipeline.py Prompts, NL -> SQL -> results -> explanation, correction loop
+    analysis_pipeline.py Prompts; question -> SQL -> results -> explanation; corrections
     analysis_service.py  Runs questions for a user's dataset and stores history
-    chart_builder.py     Validates chart suggestions, builds chart specs from results
-  templates/           Jinja2 templates
-  static/css/          Stylesheet
-  static/js/           charts.js renderer; vendor/ holds Chart.js 4.4.1 (MIT)
+    chart_builder.py     Validates chart suggestions and builds chart specs
+  templates/           Jinja2 templates (no inline scripts or styles)
+  static/              CSS; js/app.js (confirmations, loading states), js/charts.js,
+                       js/vendor/ (Chart.js 4.4.1, MIT)
+samples/               Demo datasets
 tests/                 pytest suite
 ```
 
+Route handlers only parse input and render output; business logic lives in
+services. The AI provider sits behind an interface, so another provider can be
+added without touching the pipeline.
+
 ### Dataset storage
 
-DataPilot uses **two SQLite files**:
+There are **two SQLite files**:
 
-- `app.db` holds users, dataset metadata and column metadata (SQLAlchemy ORM).
-- `datasets.db` holds one table per uploaded file.
+- `app.db` holds users, sessions, dataset and column metadata, profiles and analysis history.
+- `datasets.db` holds one table per upload.
 
-Table names are generated by the application as `ds_<32 hex chars>`. They never
-come from user input, and are re-validated against that pattern before being used
-in SQL. Column headers are converted to unique lowercase `snake_case` names, and
-the original headers are kept in `dataset_columns`.
-
-Keeping uploaded data in its own file means that the read-only query layer added
-in Phase 3 can be given access to dataset tables without application tables such
-as `users` being reachable at all.
-
-### Security model of the SQL layer
-
-The AI's SQL is treated as untrusted. It has to pass two independent layers, and
-either one alone blocks access outside the selected dataset:
-
-**1. Static validation (`sql_validator.py`)**, using the sqlglot SQL parser:
-- exactly one statement, and it must be a `SELECT` (CTEs and `UNION` allowed);
-- no `INSERT`/`UPDATE`/`DELETE`/`REPLACE`/`DROP`/`ALTER`/`CREATE`, `PRAGMA`,
-  `ATTACH`/`DETACH`, `VACUUM` or transaction statements anywhere in the tree;
-- the AI only knows the table as `dataset`. Every table reference must be `dataset`
-  or a CTE defined in the same query, so `sqlite_master`, `users`, other datasets'
-  `ds_...` tables and schema-qualified names are rejected;
-- no table-valued functions (`pragma_table_info`, `json_each`, ...) and no
-  file, extension or internal functions (`load_extension`, `readfile`,
-  `writefile`, `sqlite_*`, `randomblob`, ...);
-- the SQL that runs is regenerated from the parsed tree, with comments removed
-  and `dataset` replaced by the real table name. What runs is exactly what was checked.
-
-**2. Restricted execution (`query_executor.py`)**:
-- `datasets.db` is opened with `mode=ro` and `PRAGMA query_only=ON`. The
-  application database (users, password hashes, history) is a separate file that
-  this connection never opens;
-- a SQLite **authorizer** allows only `SELECT`, reads of the one selected table,
-  CTE reads and non-blocked functions. Everything else is denied when the query is prepared;
-- a progress handler stops queries after `QUERY_TIMEOUT_SECONDS`;
-- results are capped with an outer `LIMIT` and `fetchmany` at `QUERY_MAX_ROWS`,
-  with a "truncated" flag;
-- error messages never reveal the internal table name.
-
-Ownership is checked before anything runs. Analysis pages and history are filtered
-by the logged-in user, and another user's dataset returns 404. Tests cover both
-layers separately, including raw SQL that skips the validator.
-
-Prompt content from users and datasets (questions, sample values, results) is
-JSON-encoded inside tagged sections, with `<` and `>` escaped so it cannot close
-the tags. The system prompts tell the AI to treat it as data.
-
-### Type detection and storage
+Table names are generated by the app as `ds_<32 hex chars>`, never taken from user
+input, and re-validated before use in SQL. Because uploaded data lives in its own
+file, the query connection can be given the dataset tables without the `users`
+table being reachable at all.
 
 | Detected type | SQLite type | Notes |
 | --- | --- | --- |
-| integer | INTEGER | Values with leading zeros (e.g. `007`) stay text |
+| integer | INTEGER | Values with leading zeros (`007`) stay text |
 | float | REAL | |
 | boolean | INTEGER | `true`/`false` stored as 1/0 |
-| datetime | TEXT | ISO-8601 (`YYYY-MM-DD[ HH:MM:SS]`), works with SQLite date functions |
-| text | TEXT | |
+| datetime | TEXT | ISO-8601, usable with SQLite date functions |
+| text | TEXT | Stored exactly as uploaded |
 
-Empty cells and the placeholders `NA`, `N/A`, `NaN`, `null` and `None` are stored as NULL.
-Rows that are completely empty are skipped. Text values are stored exactly as uploaded,
-including any surrounding spaces. Nothing else in the data is modified.
+Empty cells and the placeholders `NA`, `N/A`, `NaN`, `null` and `None` are stored as
+NULL, and fully empty rows are skipped. Nothing else is modified.
+
+## Security model
+
+### Authentication and sessions
+- Passwords are hashed with bcrypt. They must be 8+ characters and at most 72 bytes,
+  so nothing is silently truncated. Login does the same work for unknown emails,
+  so timing doesn't reveal which accounts exist.
+- The signed session cookie holds a random token. Only its SHA-256 hash is stored
+  in `user_sessions`, with an expiry. Logout deletes the row, so a copied cookie
+  stops working immediately.
+- Every login creates a new session and a new CSRF token, and revokes the
+  previous session (no session fixation). Cookies are `HttpOnly`, `SameSite=Lax`,
+  and `Secure` when `SESSION_HTTPS_ONLY=true`.
+- Failed logins are throttled per account and per client address. While
+  throttled, even the correct password is refused until the window passes.
+  Registrations per address are limited too.
+
+### Authorization
+- Every dataset, quality, analysis and history route loads the dataset through one
+  ownership-checked query. Other users' datasets return 404, never 403, so their
+  existence isn't revealed.
+- The test suite generates its login, CSRF and ownership checks from the app's
+  route table, so a new route can't be added without being covered.
+
+### CSRF
+- Every POST must carry the session's token, in a hidden form field or the
+  `X-CSRF-Token` header. Tokens are compared in constant time.
+- Requests whose `Origin`/`Referer` names another host are rejected even with a
+  valid token.
+- The check is an application-wide dependency, so no route can forget it.
+
+### Uploads
+- Size limits are enforced by middleware while the body streams, before Starlette
+  spools anything to disk. Uploads get `MAX_UPLOAD_SIZE_MB`; ordinary forms get 1 MB.
+- Content must match the extension. A CSV must be text (no NUL bytes, not a ZIP),
+  and an `.xlsx` must be a real workbook archive.
+- Excel archives are checked for total expanded size (200 MB), entry count and
+  compression ratio before openpyxl unpacks them, which stops zip bombs.
+- Limits: 500 columns, 1,000,000 rows, 5,000,000 cells, 32,767 characters per value.
+- Filenames are reduced to their final component and never used as paths.
+
+### SQL layer
+The AI's SQL is untrusted. It must pass two independent layers, and either alone
+keeps queries inside the selected dataset:
+
+1. **Validation (`sql_validator.py`, sqlglot parser).**
+   - Exactly one `SELECT` (CTEs and `UNION` allowed). No DML, DDL, `PRAGMA`,
+     `ATTACH`/`DETACH`, `VACUUM` or transactions anywhere in the tree.
+   - Every table must be `dataset` or a CTE in the same query.
+   - No table-valued functions, and no file, extension or internal functions.
+   - The SQL that runs is regenerated from the parsed tree.
+2. **Execution (`query_executor.py`).**
+   - `datasets.db` is opened read-only (`mode=ro`, `query_only`).
+   - A SQLite authorizer allows only reads of the one selected table.
+   - Queries are stopped after `QUERY_TIMEOUT_SECONDS`, and results are capped at
+     `QUERY_MAX_ROWS`.
+   - Error messages never reveal internal table names.
+
+### Prompt injection
+Questions, sample values and result rows are JSON-encoded inside tagged prompt
+sections with `<` and `>` escaped, so dataset content can't close a section or
+pose as instructions. The system prompt tells the model to treat it as data.
+Even a manipulated model can only propose SQL, which still goes through both
+layers above.
+
+### Output and errors
+- Jinja2 autoescaping on every page. Chart data is embedded with `tojson`, so a
+  value like `</script>` stays inert.
+- **Content Security Policy:** scripts, styles and images from the app only, with
+  no inline scripts, event handlers or style attributes. A test scans every
+  template for violations.
+- Other headers: `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy:
+  same-origin`, and `Cache-Control: no-store` on pages.
+- Unexpected errors are logged server-side with the full traceback. Users see a
+  generic 500 page with no stack traces, SQL, paths or table names. 400, 404,
+  405, 413 and 429 have friendly messages.
+
+## Testing
+
+```bash
+python -m pytest
+```
+
+Every test uses temporary databases. The AI is replaced by a scripted fake
+(`tests/fakes.py`), so no API key is needed and nothing is billed. The suite covers:
+
+- **Integration (`test_integration.py`):**
+  - the full journey (register → upload CSV and XLSX → profile → quality →
+    questions with chart → history → delete → logout);
+  - the route-table login, CSRF and ownership checks, plus a two-user isolation matrix;
+  - malicious AI SQL that must never run;
+  - prompt injection and HTML injection.
+- **Security:**
+  - CSRF (`test_csrf.py`);
+  - sessions, revocation, expiry and throttling (`test_auth_security.py`);
+  - upload limits, sniffing and zip bombs (`test_upload_validation.py`);
+  - headers, CSP and error pages (`test_headers_and_errors.py`).
+- **SQL layer:**
+  - about 50 validator rejection cases (`test_sql_validator.py`);
+  - the read-only executor, including raw SQL that skips the validator
+    (`test_query_executor.py`).
+- **Correctness:** answers and charts on a realistic 240-row dataset, checked
+  against values computed independently with pandas (`test_analysis_correctness.py`).
+- **Units:** parsing, profiling, quality checks, the chart builder, the AI provider,
+  the pipeline, history and the demo datasets.
 
 ## Known limitations
 
-- **AI answers depend on the model.** DataPilot guarantees that only safe, read-only SQL
-  runs and that the numbers shown come from the database. It cannot guarantee that the
-  query matches what you meant. Check the SQL under each answer. The explanation is
-  instructed to use only the returned rows, but its wording is not checked automatically.
-- Questions are answered one at a time. Follow-up questions ("and for last year?") don't
-  carry context from earlier answers.
-- Questions are answered synchronously. A slow AI response keeps the request open (up
-  to `AI_TIMEOUT_SECONDS` per AI call, with SDK retries).
-- On Python 3.10 SQLite's per-value size limit can't be lowered, so a query that builds
-  very large strings is only stopped by the time limit.
-- Charts show at most three series and 50 bars (500 line points). Larger results are
-  shown as a table only. Scatter plots, stacked bars and dual axes are not supported.
-- The AI's chart choice is a hint: when it doesn't fit the data, the simple fallback
-  rule may pick a less ideal chart, or none.
-- Charts need JavaScript. Without it, the table below each answer has every value.
-- New columns added in later phases (such as the chart column) are added to existing
-  databases automatically at startup only if they are optional; DataPilot has no
-  general migration tool.
-
-- Ambiguous dates such as `01/02/2024` are read month-first.
-- Numbers with thousands separators (`1,234`) are detected as text. The quality page flags them.
-- Date columns that mix formats in which every value is still a valid date (e.g. `2024-01-05`
-  and `01/05/2024`) are normalised at upload, so the mix can't be reported afterwards.
-- Profiling loads the whole dataset into memory. That is fine within the upload size limit,
-  but it would need sampling for much larger datasets.
-- Text values in datasets uploaded before Phase 2 were stored with surrounding spaces
-  removed, so the whitespace check finds nothing in those datasets.
-- Only the first sheet of an Excel workbook is imported. Legacy `.xls` files are not supported.
-- The upload size limit is checked after the request body has been received.
-  Put a reverse-proxy body limit in front of the app in production.
+- **AI answers depend on the model.** DataPilot guarantees that only safe, read-only
+  SQL runs and that every number shown comes from the database. It can't guarantee
+  the query matches what you meant, so the SQL is shown under every answer. The
+  explanation's wording isn't checked automatically.
+- **Not yet run against the real Anthropic API.** Every automated and smoke test
+  used the scripted provider.
+- Questions are independent: follow-ups don't carry context. They're answered
+  synchronously, so the page waits for the AI (with a loading state).
+- **Rate limits are in memory.** They apply per server process and reset on
+  restart. Running several workers would need a shared store.
+- The app has no migration tool. New optional columns are added to existing
+  databases at startup, and anything else would need a manual migration.
+- Charts: at most 3 series, 50 bars or 500 line points; no scatter, stacked or
+  dual-axis charts. Charts need JavaScript; the table always has every value.
+- **Parsing:**
+  - Ambiguous dates such as `01/02/2024` are read month-first.
+  - Numbers with thousands separators are stored as text; the quality page flags them.
+  - Date columns that mix formats but are all valid dates are normalised at upload,
+    so the mix can't be reported.
+  - Only the first Excel sheet is imported, and `.xls` isn't supported.
+- Profiling loads the whole dataset into memory, which is fine within the upload limit.
+- On Python 3.10, SQLite's per-value size limit can't be lowered, so a query that
+  builds huge strings is only stopped by the time limit.
+- There's no password reset or account deletion.
