@@ -17,14 +17,15 @@
     The AI writes a read-only SQL query for this dataset only. DataPilot checks and runs the query itself, and every number shown comes from the database.
   </p>
   {% for e in errors %}<div class="alert alert-error">{{ e }}</div>{% endfor %}
-  <form method="post" action="/datasets/{{ dataset.id }}/analyze" class="stack" id="ask-form">
+  <form method="post" action="/datasets/{{ dataset.id }}/analyze" class="stack" id="ask-form"
+        data-loading-text="Analyzing…" data-loading-message="Writing and running a query. This can take up to a minute.">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label class="sr-only" for="question">Question</label>
     <textarea id="question" name="question" rows="3" maxlength="{{ max_question_length }}" required
               placeholder="e.g. Which product generated the most revenue?" {{ "disabled" if not ai_configured }}>{{ question }}</textarea>
     <div class="actions">
       <button type="submit" class="btn btn-primary" id="ask-button" {{ "disabled" if not ai_configured }}>Ask</button>
-      <span class="muted small" id="ask-status" role="status" aria-live="polite"></span>
+      <span class="muted small" id="ask-status" data-loading-status role="status" aria-live="polite"></span>
     </div>
   </form>
   <p class="muted small examples">Try: {% for ex in examples %}<span>“{{ ex }}”</span>{% if not loop.last %} · {% endif %}{% endfor %}</p>
@@ -109,13 +110,4 @@
 <script src="{{ url_for('static', path='js/vendor/chart.umd.min.js') }}" defer></script>
 <script src="{{ url_for('static', path='js/charts.js') }}" defer></script>
 {% endif %}
-<script>
-  // Loading state: answering can take several seconds.
-  document.getElementById("ask-form").addEventListener("submit", function () {
-    var button = document.getElementById("ask-button");
-    button.disabled = true;
-    button.textContent = "Analyzing…";
-    document.getElementById("ask-status").textContent = "Writing and running a query. This can take up to a minute.";
-  });
-</script>
 {% endblock %}

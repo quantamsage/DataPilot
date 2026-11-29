@@ -29,12 +29,12 @@
 {% if profile %}
 {% set counts = profile.issue_counts() %}
 <div class="card">
-  <div class="page-header" style="margin-bottom: 12px">
+  <div class="page-header compact">
     <h2>Data quality summary</h2>
     <a href="/datasets/{{ dataset.id }}/quality">View all findings →</a>
   </div>
   {% if profile.issues %}
-    <div class="actions" style="margin-bottom: 12px">
+    <div class="actions spaced">
       {% for level in ["high", "medium", "low", "info"] %}
         {% if counts[level] %}<span class="severity severity-{{ level }}">{{ counts[level] }} {{ level }}</span>{% endif %}
       {% endfor %}

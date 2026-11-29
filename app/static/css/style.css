@@ -180,3 +180,9 @@ pre.sql { background: #f6f8fa; border: 1px solid var(--border); border-radius: 6
   .chart-box { height: 240px; }
   .chart-pie .chart-box { height: 280px; }
 }
+
+/* Utility classes (no inline styles: the CSP forbids them) */
+.page-header.compact { margin-bottom: 12px; }
+.actions.spaced { margin-bottom: 12px; }
+.card.narrow { max-width: 560px; }
+form[aria-busy="true"] { opacity: .85; }

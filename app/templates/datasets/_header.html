@@ -5,7 +5,7 @@
     <p class="muted">{{ dataset.original_filename }} · uploaded {{ dataset.uploaded_at | datetime }}</p>
   </div>
   <form method="post" action="/datasets/{{ dataset.id }}/delete"
-        onsubmit="return confirm('Delete this dataset permanently? This cannot be undone.');">
+        data-confirm="Delete this dataset permanently? Its data, profile and analysis history will be removed. This cannot be undone.">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <button type="submit" class="btn btn-danger">Delete dataset</button>
   </form>

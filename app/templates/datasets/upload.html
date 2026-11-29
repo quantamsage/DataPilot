@@ -8,9 +8,10 @@
   </div>
 </div>
 
-<div class="card" style="max-width: 560px">
+<div class="card narrow">
   {% for e in errors or [] %}<div class="alert alert-error">{{ e }}</div>{% endfor %}
-  <form method="post" action="/datasets/upload" enctype="multipart/form-data" class="stack" id="upload-form">
+  <form method="post" action="/datasets/upload" enctype="multipart/form-data" class="stack" id="upload-form"
+        data-loading-text="Uploading…" data-loading-message="Uploading and profiling your file. Large files can take a minute.">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>File
       <input type="file" name="file" accept="{{ accept }}" required>
@@ -21,18 +22,8 @@
     <div class="actions">
       <button type="submit" class="btn btn-primary" id="upload-button">Upload</button>
       <a class="btn" href="/datasets">Cancel</a>
+      <span class="muted small" data-loading-status role="status" aria-live="polite"></span>
     </div>
   </form>
 </div>
-{% endblock %}
-
-{% block scripts %}
-<script>
-  // Prevent double submissions while a large file uploads.
-  document.getElementById("upload-form").addEventListener("submit", function () {
-    var button = document.getElementById("upload-button");
-    button.disabled = true;
-    button.textContent = "Uploading…";
-  });
-</script>
 {% endblock %}
