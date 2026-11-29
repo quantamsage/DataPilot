@@ -186,3 +186,20 @@ pre.sql { background: #f6f8fa; border: 1px solid var(--border); border-radius: 6
 .actions.spaced { margin-bottom: 12px; }
 .card.narrow { max-width: 560px; }
 form[aria-busy="true"] { opacity: .85; }
+
+/* Responsive polish: long unbroken names (files, datasets, questions) must wrap
+   instead of widening the page; only tables scroll horizontally. */
+h1, h2, h3, .analysis-question, .page-header p, .alert, .details dd { overflow-wrap: anywhere; }
+.page-header > div { min-width: 0; }
+canvas, img { max-width: 100%; }
+
+@media (max-width: 600px) {
+  main.container { padding-top: 16px; }
+  .topbar-inner { padding-top: 8px; padding-bottom: 8px; gap: 8px; }
+  .topnav { gap: 12px; }
+  .page-header { margin-bottom: 14px; }
+  .pagination .actions { width: 100%; justify-content: space-between; }
+  .auth-card { margin: 16px auto; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat-value { font-size: 1.25rem; }
+}

@@ -21,7 +21,8 @@ from app.config import Settings, get_settings
 from app.csrf import csrf_protect
 from app.security_headers import add_security_headers, apply_security_headers
 from app.database import Databases
-from app.dependencies import NotAuthenticatedError
+from app.dependencies import NotAuthenticatedError, get_optional_user
+from app.models import User
 from app.routers import analysis, auth, dashboard, datasets
 from app.services.ai_provider import build_provider
 from app.services.rate_limit import LoginThrottle, SlidingWindowLimiter
@@ -95,6 +96,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
+def _current_user(request: Request) -> User | None:
+    """The logged-in user, so error pages keep the navigation (never raises)."""
+    try:
+        with request.app.state.databases.session_factory() as db:
+            return get_optional_user(request, db)
+    except Exception:  # an error page must render even if the database is the problem
+        return None
+
+
 def _register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(NotAuthenticatedError)
     async def not_authenticated(_request: Request, _exc: NotAuthenticatedError) -> RedirectResponse:
@@ -115,12 +125,8 @@ def _register_exception_handlers(app: FastAPI) -> None:
             message = str(exc.detail)  # our own user-facing explanation (e.g. CSRF)
         else:
             message = _ERROR_MESSAGES.get(exc.status_code, "The request could not be completed.")
-        return render(
-            request,
-            "error.html",
-            {"status_code": exc.status_code, "message": message},
-            status_code=exc.status_code,
-        )
+        context = {"status_code": exc.status_code, "message": message, "user": _current_user(request)}
+        return render(request, "error.html", context, status_code=exc.status_code)
 
     @app.exception_handler(Exception)
     async def unexpected_error(request: Request, exc: Exception) -> HTMLResponse:

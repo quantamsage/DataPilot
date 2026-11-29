@@ -137,3 +137,9 @@ def test_validation_errors_do_not_echo_internals(auth_client: CSRFClient) -> Non
     response = auth_client.get(dataset_url + "?page=%27%3B--")
     assert response.status_code == 400
     assert "int_parsing" not in response.text and "pydantic" not in response.text.lower()
+
+
+def test_error_page_keeps_navigation_for_logged_in_users(auth_client: CSRFClient) -> None:
+    page = auth_client.get("/datasets/999999")
+    assert page.status_code == 404
+    assert "alice@example.com" in page.text and 'href="/datasets"' in page.text
