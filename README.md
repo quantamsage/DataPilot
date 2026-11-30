@@ -7,6 +7,29 @@ draws a chart when one helps.
 
 **Status: complete** (all five development phases).
 
+## Screenshots
+
+Captured from the running app with the bundled `samples/sales.csv` dataset.
+
+![Dashboard listing two uploaded datasets with dataset and record counts](docs/screenshots/dashboard.png)
+*Dashboard: your datasets at a glance.*
+
+![Dataset overview with row, column, missing-cell and duplicate counts, a data quality summary and the detected column types](docs/screenshots/dataset.png)
+*Dataset overview: profile summary, quality findings and detected column types.*
+
+![Data Quality page with severity counts and findings for duplicate records, missing values and stray whitespace, each with a recommendation](docs/screenshots/quality.png)
+*Data Quality: each finding with its severity, statistics and a recommendation.*
+
+![Ask AI page answering "Which product generated the most revenue?" with an explanation, bar chart, result table and the SQL that ran](docs/screenshots/analysis.png)
+*Ask AI: a plain-English question answered with real query results, a chart and the SQL.*
+
+![Answer to "What was the revenue per month?" with a line chart of monthly revenue for 2025](docs/screenshots/analysis-monthly.png)
+*A time-series question gets a line chart in chronological order.*
+
+<img src="docs/screenshots/analysis-mobile.png" width="300" alt="Ask AI page on a phone-width screen, with the question form, explanation, bar chart and result table stacked in one column">
+
+*The same page at phone width (390px).*
+
 ## Features
 
 **Accounts**
