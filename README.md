@@ -1,5 +1,7 @@
 # DataPilot
 
+[![CI](https://github.com/quantamsage/DataPilot/actions/workflows/ci.yml/badge.svg)](https://github.com/quantamsage/DataPilot/actions/workflows/ci.yml)
+
 An AI-powered data analysis platform. Upload CSV and Excel files, explore and
 profile them, check their data quality, and ask questions about them in plain
 English. DataPilot writes and runs the SQL, explains the real results and
@@ -94,7 +96,7 @@ everything else works and the Ask AI tab explains how to enable it.
 
 ## Getting started
 
-Requires Python 3.10+.
+Requires Python 3.11+ (CI runs the test suite on 3.11, 3.12 and 3.13).
 
 ```bash
 python -m venv .venv
