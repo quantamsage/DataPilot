@@ -19,6 +19,11 @@ from tests.conftest import TEST_PASSWORD, CSRFClient, register
 from tests.fakes import FakeProvider, cannot, sql
 from tests.helpers import SALES_CSV, SALES_XLSX_ROWS, make_xlsx
 
+try:  # FastAPI 0.164+
+    from fastapi.routing import iter_route_contexts
+except ImportError:  # older FastAPI lists every route directly in app.routes
+    iter_route_contexts = None
+
 CHART_JSON_RE = re.compile(r'<script type="application/json" class="chart-data">(.*?)</script>', re.S)
 
 # Routes reachable without logging in. Adding a public route means adding it
@@ -45,11 +50,18 @@ def _upload(client: CSRFClient, filename: str, content: bytes, name: str = "") -
 
 
 def _routes(app: FastAPI) -> list[tuple[str, str]]:
+    # FastAPI 0.164+ keeps each included router as one wrapper entry in app.routes, so
+    # walking app.routes alone finds none of the app's own routes. iter_route_contexts
+    # flattens the wrappers into the effective routes (full path, methods, dependencies).
     found = []
-    for route in app.routes:
-        if isinstance(route, APIRoute):
+    routes = iter_route_contexts(app.routes) if iter_route_contexts else app.routes
+    for route in routes:
+        if isinstance(getattr(route, "original_route", route), APIRoute):
             for method in sorted(route.methods - {"HEAD"}):
                 found.append((method, route.path))
+    # Every route-table test loops over this list; an empty list would let them pass
+    # without checking anything.
+    assert len(found) >= 14, f"route table looks incomplete: {found}"
     return found
 
 
