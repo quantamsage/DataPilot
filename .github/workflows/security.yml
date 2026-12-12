@@ -1,0 +1,32 @@
+name: Security
+
+# Checks every pinned dependency (and what it pulls in) against the PyPI/OSV
+# advisory database. Runs on every push and pull request, and weekly, because new
+# advisories are published for versions that were clean when they were pinned.
+# A known vulnerability fails the job; nothing is ignored or suppressed here.
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pip-audit:
+    name: dependency audit (pip-audit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pip-audit
+        run: python -m pip install pip-audit==2.10.1
+      - name: Audit requirements.txt
+        # --strict also fails if any dependency could not be audited, so a gap
+        # in coverage cannot pass silently.
+        run: pip-audit --requirement requirements.txt --strict --desc on --aliases on

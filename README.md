@@ -1,6 +1,7 @@
 # DataPilot
 
 [![CI](https://github.com/quantamsage/DataPilot/actions/workflows/ci.yml/badge.svg)](https://github.com/quantamsage/DataPilot/actions/workflows/ci.yml)
+[![Security](https://github.com/quantamsage/DataPilot/actions/workflows/security.yml/badge.svg)](https://github.com/quantamsage/DataPilot/actions/workflows/security.yml)
 
 An AI-powered data analysis platform. Upload CSV and Excel files, explore and
 profile them, check their data quality, and ask questions about them in plain
