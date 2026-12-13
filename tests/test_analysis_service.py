@@ -178,3 +178,41 @@ def test_existing_database_gains_chart_column(tmp_path) -> None:
         assert old.question == "old question" and old.chart_spec is None
     assert add_missing_columns(upgraded.app_engine) == []  # idempotent
     upgraded.dispose()
+
+
+# --------------------------------------------------------------------- restricted columns
+
+REVENUE_CSV = b'region,revenue\nNorth,"1,200"\nSouth,"3,450"\nEast,"10,000"\n'
+
+
+def test_sum_over_ambiguous_column_is_refused_not_answered(db, databases, settings) -> None:
+    """The original bug: SUM over "1,200" text returned 14. Now the answer is refused, visibly."""
+    user = _user(db, "a@example.com")
+    dataset = create_dataset(db, databases.datasets_engine, user, "rev.csv", REVENUE_CSV)
+    provider = FakeProvider(sql_replies=[sql("SELECT SUM(revenue) FROM dataset")] * 3)
+    entry = _ask(db, databases, settings, user, dataset, provider, "What is the total revenue?")
+    assert entry.status == "failed"
+    assert entry.query_results is None
+    assert "revenue" in entry.error_message and "cannot be used" in entry.error_message
+    # The refusal was sent back to the AI so it could choose a safe query instead.
+    assert "cannot be used" in provider.sql_calls[1].user_message
+
+
+def test_declared_format_gives_exactly_14650(db, databases, settings) -> None:
+    user = _user(db, "a@example.com")
+    dataset = create_dataset(
+        db, databases.datasets_engine, user, "rev.csv", REVENUE_CSV, number_format="dot_decimal"
+    )
+    provider = FakeProvider(sql_replies=[sql("SELECT SUM(revenue) AS total FROM dataset")])
+    entry = _ask(db, databases, settings, user, dataset, provider, "What is the total revenue?")
+    assert entry.status == "answered"
+    assert entry.query_results["rows"] == [[14650]]
+
+
+def test_counting_and_grouping_restricted_column_still_work(db, databases, settings) -> None:
+    user = _user(db, "a@example.com")
+    dataset = create_dataset(db, databases.datasets_engine, user, "rev.csv", REVENUE_CSV)
+    provider = FakeProvider(sql_replies=[sql("SELECT COUNT(DISTINCT revenue) AS n FROM dataset")])
+    entry = _ask(db, databases, settings, user, dataset, provider, "How many distinct revenue values?")
+    assert entry.status == "answered"
+    assert entry.query_results["rows"] == [[3]]

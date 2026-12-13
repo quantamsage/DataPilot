@@ -19,6 +19,7 @@ against the real results and builds the chart data itself.
 """
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -263,7 +264,10 @@ def run_analysis(
     db_path: Path,
     table_name: str,
     config: PipelineConfig,
+    restricted_columns: Mapping[str, str] | None = None,
 ) -> AnalysisOutcome:
+    """Answer ``question``. ``restricted_columns`` (name -> "strict" | "identifier") are
+    enforced by the SQL validator, whatever the AI was told."""
     failures: list[Attempt] = []
     max_attempts = 1 + config.max_corrections
 
@@ -281,7 +285,7 @@ def run_analysis(
             return AnalysisOutcome(status="unanswerable", explanation=reason, attempts=failures)
 
         try:
-            query = validate_query(proposal.sql, table_name)
+            query = validate_query(proposal.sql, table_name, restricted_columns)
             result = execute_read_only(
                 db_path, table_name, query.executable_sql, config.max_rows, config.timeout_seconds
             )
