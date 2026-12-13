@@ -12,18 +12,27 @@ sqlglot (SQLite dialect) and only accepts it when:
 * every table it reads is ``dataset`` or a CTE defined in the same query, so
   SQLite system tables, application tables and other datasets are unreachable;
 * it calls no functions that touch files, extensions or SQLite internals, and
-  uses no table-valued functions.
+  uses no table-valued functions;
+* it uses restricted columns (text whose number or date format could not be
+  confirmed, identifiers) only in ways that cannot produce a wrong number — see
+  ``sql_restrictions``.
 
 The accepted query is re-generated from the parsed tree (so what runs is
 exactly what was checked) with ``dataset`` replaced by the real table name.
 """
 
 import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import ParseError, TokenError
+
+from app.services.sql_restrictions import (
+    RestrictedColumnError,
+    check_restricted_columns,
+)
 
 DATASET_ALIAS = "dataset"
 MAX_SQL_LENGTH = 10_000
@@ -159,8 +168,15 @@ def _rewrite_tables(root: exp.Expression, table_name: str, cte_names: set[str]) 
     return root.copy().transform(transform)
 
 
-def validate_query(sql: str, table_name: str) -> ValidatedQuery:
-    """Validate AI-generated SQL for the dataset stored in ``table_name``."""
+def validate_query(
+    sql: str,
+    table_name: str,
+    restricted_columns: Mapping[str, str] | Iterable[str] | None = None,
+) -> ValidatedQuery:
+    """Validate AI-generated SQL for the dataset stored in ``table_name``.
+
+    ``restricted_columns`` maps column name -> "strict" | "identifier".
+    """
     if not _TABLE_NAME_RE.fullmatch(table_name):
         raise ValueError(f"Invalid dataset table name: {table_name!r}")
 
@@ -169,6 +185,10 @@ def validate_query(sql: str, table_name: str) -> ValidatedQuery:
     cte_names = _cte_names(root)
     _check_tables(root, cte_names)
     _check_functions(root)
+    try:
+        check_restricted_columns(root, restricted_columns or {})
+    except RestrictedColumnError as exc:
+        raise SQLValidationError(str(exc)) from exc
 
     display_sql = root.sql(dialect="sqlite", comments=False)
     executable_sql = _rewrite_tables(root, table_name, cte_names).sql(dialect="sqlite", comments=False)

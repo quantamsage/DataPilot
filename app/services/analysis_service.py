@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.models import AnalysisHistory, Dataset, User
+from app.schemas import ColumnInfo
 from app.services.ai_provider import AIProvider
 from app.services.analysis_pipeline import AnalysisOutcome, PipelineConfig, build_schema_context, run_analysis
 from app.services.profile_service import dataset_columns, get_or_create_profile
@@ -39,6 +40,21 @@ def _attempts_made(outcome: AnalysisOutcome) -> int:
     return len(outcome.attempts) + (0 if outcome.status == "failed" else 1)
 
 
+def restricted_columns(columns: list[ColumnInfo]) -> dict[str, str]:
+    """Columns the SQL validator must protect: name -> "strict" | "identifier".
+
+    A text column with no interpretation record (an older upload that could not
+    be classified) is treated as strict: refusing is safer than a wrong number.
+    """
+    restricted: dict[str, str] = {}
+    for column in columns:
+        if column.restriction:
+            restricted[column.column_name] = column.restriction
+        elif column.interpretation is None and column.detected_type == "text":
+            restricted[column.column_name] = "strict"
+    return restricted
+
+
 def ask_question(
     db: Session,
     datasets_engine: Engine,
@@ -54,7 +70,8 @@ def ask_question(
     question = clean_question(question, settings.max_question_length)
 
     profile = get_or_create_profile(db, datasets_engine, dataset)
-    schema_context = build_schema_context(dataset.row_count, dataset_columns(dataset), profile)
+    columns = dataset_columns(dataset)
+    schema_context = build_schema_context(dataset.row_count, columns, profile)
     outcome = run_analysis(
         question,
         provider=provider,
@@ -62,6 +79,7 @@ def ask_question(
         db_path=settings.datasets_database_path,
         table_name=dataset.table_name,
         config=pipeline_config(settings),
+        restricted_columns=restricted_columns(columns),
     )
 
     entry = AnalysisHistory(

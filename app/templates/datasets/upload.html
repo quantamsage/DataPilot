@@ -19,6 +19,29 @@
     <label>Name <span class="muted small">(optional — defaults to the file name)</span>
       <input type="text" name="name" value="{{ name or '' }}" maxlength="255">
     </label>
+    <fieldset class="stack">
+      <legend>How should values be read? <span class="muted small">(optional)</span></legend>
+      <p class="muted small">
+        “Detect” converts a column only when the file itself proves the format. A value such as
+        1,200 could mean one thousand two hundred or 1.2, so if nothing in the column decides, it
+        is kept as text and flagged rather than guessed. Choose a format if you know how your file
+        was written.
+      </p>
+      <label>Number format
+        <select name="number_format">
+          <option value="auto" {% if number_format == "auto" %}selected{% endif %}>Detect (ambiguous columns are flagged)</option>
+          <option value="dot_decimal" {% if number_format == "dot_decimal" %}selected{% endif %}>1,234.56 — decimal point</option>
+          <option value="comma_decimal" {% if number_format == "comma_decimal" %}selected{% endif %}>1.234,56 — decimal comma</option>
+        </select>
+      </label>
+      <label>Date order
+        <select name="date_order">
+          <option value="auto" {% if date_order == "auto" %}selected{% endif %}>Detect (ambiguous columns are flagged)</option>
+          <option value="day_first" {% if date_order == "day_first" %}selected{% endif %}>31/12/2024 — day first</option>
+          <option value="month_first" {% if date_order == "month_first" %}selected{% endif %}>12/31/2024 — month first</option>
+        </select>
+      </label>
+    </fieldset>
     <div class="actions">
       <button type="submit" class="btn btn-primary" id="upload-button">Upload</button>
       <a class="btn" href="/datasets">Cancel</a>

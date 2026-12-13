@@ -17,6 +17,7 @@ from app.services.dataset_service import (
     list_datasets,
 )
 from app.services.file_parser import SUPPORTED_EXTENSIONS
+from app.services.interpretation import DATE_ORDERS, NUMBER_FORMATS
 from app.services.profile_service import get_or_create_profile
 from app.web import flash, redirect, render
 
@@ -45,6 +46,8 @@ def _upload_page(request: Request, user: User, settings: Settings, **extra: obje
         "user": user,
         "accept": ",".join(SUPPORTED_EXTENSIONS),
         "max_size_mb": settings.max_upload_size_mb,
+        "number_format": "auto",
+        "date_order": "auto",
         **extra,
     }
 
@@ -63,6 +66,8 @@ def upload_submit(
     request: Request,
     file: UploadFile = File(...),
     name: str = Form(""),
+    number_format: str = Form("auto"),
+    date_order: str = Form("auto"),
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
     datasets_engine: Engine = Depends(get_datasets_engine),
@@ -71,11 +76,20 @@ def upload_submit(
     limit = settings.max_upload_size_bytes
     content = file.file.read(limit + 1)
     try:
+        if number_format not in NUMBER_FORMATS or date_order not in DATE_ORDERS:
+            raise DatasetUploadError("Please choose a number format and date order from the lists.")
         if len(content) > limit:
             raise DatasetUploadError(f"The file is larger than the {settings.max_upload_size_mb} MB limit.")
-        dataset = create_dataset(db, datasets_engine, user, file.filename, content, display_name=name)
+        dataset = create_dataset(
+            db, datasets_engine, user, file.filename, content,
+            display_name=name, number_format=number_format, date_order=date_order,
+        )
     except DatasetUploadError as exc:
-        context = _upload_page(request, user, settings, errors=[str(exc)], name=name)
+        context = _upload_page(
+            request, user, settings, errors=[str(exc)], name=name,
+            number_format=number_format if number_format in NUMBER_FORMATS else "auto",
+            date_order=date_order if date_order in DATE_ORDERS else "auto",
+        )
         return render(request, "datasets/upload.html", context, status_code=400)
 
     flash(request, f"Uploaded “{dataset.name}”: {dataset.row_count:,} rows, {dataset.column_count} columns.", "success")
@@ -92,8 +106,9 @@ def dataset_detail(
     datasets_engine: Engine = Depends(get_datasets_engine),
     settings: Settings = Depends(get_settings),
 ) -> Response:
-    preview = get_preview(datasets_engine, dataset, page=page, page_size=settings.preview_page_size)
+    # Profile first: it also records how older uploads' columns can be used.
     profile = get_or_create_profile(db, datasets_engine, dataset)
+    preview = get_preview(datasets_engine, dataset, page=page, page_size=settings.preview_page_size)
     context = {"user": user, "dataset": dataset, "preview": preview, "profile": profile, "active_tab": "overview"}
     return render(request, "datasets/detail.html", context)
 

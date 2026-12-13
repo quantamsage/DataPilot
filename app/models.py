@@ -82,6 +82,12 @@ class DatasetColumn(Base):
     original_name: Mapped[str] = mapped_column(String(255))
     # One of: integer, float, boolean, datetime, text
     detected_type: Mapped[str] = mapped_column(String(20))
+    # Unit written with the values ("$", "KSh", "%"), recorded as written. NULL if none.
+    unit: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # How the uploaded text was read (app/services/interpretation.py): status, rule,
+    # issue, reason, restriction, original_column / source_column. NULL for columns
+    # uploaded before this was recorded; those are classified when used.
+    interpretation: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
     dataset: Mapped[Dataset] = relationship(back_populates="columns")
 

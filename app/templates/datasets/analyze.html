@@ -2,6 +2,7 @@
 {% block title %}Ask AI · {{ dataset.name }}{% endblock %}
 {% block content %}
 {% include "datasets/_header.html" %}
+{% include "datasets/_interpretation_notice.html" %}
 
 {% if not ai_configured %}
 <div class="alert alert-info">
@@ -76,7 +77,7 @@
           <tr>
             {% for v in row %}
               {% if v is none %}<td class="null">null</td>
-              {% elif v is number %}<td class="num">{{ v | stat }}</td>
+              {% elif v is number %}<td class="num" title="{{ v }}">{{ v | stat }}</td>
               {% else %}<td>{{ v }}</td>{% endif %}
             {% endfor %}
           </tr>
