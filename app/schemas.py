@@ -46,6 +46,25 @@ class ColumnInfo(BaseModel):
     column_name: str
     original_name: str
     detected_type: str
+    unit: str | None = None
+    # See DatasetColumn.interpretation. None means "not recorded" (older uploads).
+    interpretation: dict[str, Any] | None = None
+
+    @property
+    def restriction(self) -> str | None:
+        """"strict" or "identifier" when the SQL validator limits how the column may be used."""
+        value = (self.interpretation or {}).get("restriction")
+        return value if isinstance(value, str) else None
+
+    @property
+    def status(self) -> str | None:
+        value = (self.interpretation or {}).get("status")
+        return value if isinstance(value, str) else None
+
+    @property
+    def is_original(self) -> bool:
+        """A companion column holding the uploaded text of a converted column."""
+        return self.status == "original"
 
 
 class DatasetSummary(BaseModel):

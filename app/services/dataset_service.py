@@ -9,8 +9,8 @@ from sqlalchemy.orm import Session, selectinload
 from app.models import DataProfile, Dataset, DatasetColumn, User
 from app.schemas import ColumnInfo, DatasetProfile, PreviewPage
 from app.services import dataset_storage
-from app.services.profile_service import compute_profile
-from app.services.file_parser import DatasetParseError, ParsedColumn, parse_upload
+from app.services.file_parser import DatasetParseError, ParsedColumn, is_companion, parse_upload
+from app.services.profile_service import column_info, compute_profile
 
 logger = logging.getLogger(__name__)
 
@@ -34,13 +34,16 @@ def create_dataset(
     filename: str | None,
     content: bytes,
     display_name: str | None = None,
+    *,
+    number_format: str = "auto",
+    date_order: str = "auto",
 ) -> Dataset:
     original_filename = _clean_filename(filename)
     if not original_filename:
         raise DatasetUploadError("Please choose a file to upload.")
 
     try:
-        parsed = parse_upload(original_filename, content)
+        parsed = parse_upload(original_filename, content, number_format=number_format, date_order=date_order)
     except DatasetParseError as exc:
         raise DatasetUploadError(str(exc)) from exc
 
@@ -56,13 +59,16 @@ def create_dataset(
             original_filename=original_filename,
             table_name=table_name,
             row_count=len(parsed.dataframe),
-            column_count=len(parsed.columns),
+            # Companion "<column>_original" columns are not counted: they are not in the file.
+            column_count=sum(1 for c in parsed.columns if not is_companion(c)),
             columns=[
                 DatasetColumn(
                     position=position,
                     column_name=column.column_name,
                     original_name=column.original_name[:MAX_NAME_LENGTH],
                     detected_type=column.detected_type,
+                    unit=column.unit,
+                    interpretation=column.interpretation,
                 )
                 for position, column in enumerate(parsed.columns)
             ],
@@ -84,7 +90,13 @@ def _profile_new_table(datasets_engine: Engine, table_name: str, columns: list[P
     """Profile a freshly stored table. A profiling failure must not block the upload;
     the profile is then retried lazily when the dataset is viewed."""
     infos = [
-        ColumnInfo(column_name=c.column_name, original_name=c.original_name, detected_type=c.detected_type)
+        ColumnInfo(
+            column_name=c.column_name,
+            original_name=c.original_name,
+            detected_type=c.detected_type,
+            unit=c.unit,
+            interpretation=c.interpretation,
+        )
         for c in columns
     ]
     try:
@@ -135,10 +147,7 @@ def get_preview(datasets_engine: Engine, dataset: Dataset, page: int, page_size:
     last_page = max(1, -(-total // page_size))
     page = min(max(page, 1), last_page)
 
-    columns = [
-        ColumnInfo(column_name=c.column_name, original_name=c.original_name, detected_type=c.detected_type)
-        for c in dataset.columns
-    ]
+    columns = [column_info(c) for c in dataset.columns]
     rows = dataset_storage.fetch_rows(
         datasets_engine,
         dataset.table_name,

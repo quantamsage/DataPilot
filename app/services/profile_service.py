@@ -5,7 +5,7 @@ import logging
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from app.models import DataProfile, Dataset
+from app.models import DataProfile, Dataset, DatasetColumn
 from app.schemas import ColumnInfo, DatasetProfile
 from app.services import dataset_storage
 from app.services.profiling import PROFILE_VERSION, build_profile
@@ -18,11 +18,18 @@ def compute_profile(datasets_engine: Engine, table_name: str, columns: list[Colu
     return build_profile(frame, columns)
 
 
+def column_info(column: DatasetColumn) -> ColumnInfo:
+    return ColumnInfo(
+        column_name=column.column_name,
+        original_name=column.original_name,
+        detected_type=column.detected_type,
+        unit=column.unit,
+        interpretation=column.interpretation,
+    )
+
+
 def dataset_columns(dataset: Dataset) -> list[ColumnInfo]:
-    return [
-        ColumnInfo(column_name=c.column_name, original_name=c.original_name, detected_type=c.detected_type)
-        for c in dataset.columns
-    ]
+    return [column_info(c) for c in dataset.columns]
 
 
 def get_or_create_profile(db: Session, datasets_engine: Engine, dataset: Dataset) -> DatasetProfile | None:
