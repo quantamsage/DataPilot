@@ -212,3 +212,21 @@ def test_excel_text_cells_follow_the_same_rules_as_csv() -> None:
     rows = [["amount"], ["1,200"], ["3,450"]]
     parsed = parse_upload("t.xlsx", make_xlsx(rows))
     assert _column(parsed, "amount").interpretation["issue"] == "ambiguous_number_format"
+
+
+def test_ambiguous_dates_are_flagged_and_declared_order_resolves_them() -> None:
+    content = b"when\n01/02/2025\n03/04/2025\n"
+    flagged = _column(parse_upload("d.csv", content), "when")
+    assert flagged.detected_type == "text"
+    assert flagged.interpretation["issue"] == "ambiguous_dates"
+
+    parsed = parse_upload("d.csv", content, date_order="day_first")
+    assert parsed.dataframe["when"].tolist() == ["2025-02-01", "2025-04-03"]
+    assert parsed.dataframe["when_original"].tolist() == ["01/02/2025", "03/04/2025"]
+    assert "declared at upload" in _column(parsed, "when").interpretation["rule"]
+
+
+def test_iso_dates_need_no_companion() -> None:
+    parsed = parse_upload("sales.csv", SALES_CSV)
+    assert "order_date_original" not in parsed.dataframe
+    assert _column(parsed, "order_date").interpretation == {"status": "plain"}

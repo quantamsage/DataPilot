@@ -15,12 +15,16 @@ validator refuses arithmetic on it. Nothing here depends on the server's locale.
 * Values are parsed as Decimal. Integral columns become INTEGER; others become
   REAL only if every value survives the float round trip exactly, so ingestion
   never rounds.
+* Dates: "13/01/2024" proves day-first, "01/13/2024" month-first; "01/02/2024"
+  alone proves neither and is flagged. Every date is validated (leap years,
+  31 February), and two-digit years are not interpreted.
 """
 
 import re
 import sys
 import unicodedata
 from dataclasses import dataclass, field
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Literal
 
@@ -209,10 +213,52 @@ def _exact_float(value: Decimal) -> bool:
 
 # --------------------------------------------------------------------------- dates
 
-# Dates are still read as before (pandas, mixed formats); see the next commit.
-_LEGACY_DATE_RE = re.compile(
-    r"^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}(?:[ T]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?$"
-)
+_TIME = r"(?:[ T](?P<hh>\d{1,2}):(?P<mi>\d{2})(?::(?P<ss>\d{2})(?:\.(?P<frac>\d{1,6}))?)?)?"
+_ISO_DATE_RE = re.compile(rf"^(?P<y>\d{{4}})(?P<s>[-/.])(?P<m>\d{{1,2}})(?P=s)(?P<d>\d{{1,2}}){_TIME}$")
+_DMY_DATE_RE = re.compile(rf"^(?P<a>\d{{1,2}})(?P<s>[-/.])(?P<b>\d{{1,2}})(?P=s)(?P<y>\d{{4}}|\d{{2}}){_TIME}$")
+
+
+def _make_datetime(year: int, month: int, day: int, match: re.Match[str]) -> datetime | None:
+    try:
+        hour = int(match["hh"]) if match["hh"] else 0
+        minute = int(match["mi"]) if match["mi"] else 0
+        second = int(match["ss"]) if match["ss"] else 0
+        micro = int((match["frac"] or "0").ljust(6, "0"))
+        return datetime(year, month, day, hour, minute, second, micro)
+    except ValueError:
+        return None
+
+
+@dataclass(frozen=True)
+class _DateToken:
+    family: str  # iso | dmy
+    two_digit_year: bool
+    readings: dict[str, datetime | None]  # iso: {"iso": ...}; dmy: {"day_first": ..., "month_first": ...}
+    has_time: bool
+
+
+def _parse_date_token(text: str) -> _DateToken | None:
+    match = _ISO_DATE_RE.match(text)
+    if match:
+        value = _make_datetime(int(match["y"]), int(match["m"]), int(match["d"]), match)
+        return _DateToken("iso", False, {"iso": value}, bool(match["hh"]))
+    match = _DMY_DATE_RE.match(text)
+    if match:
+        a, b, year = int(match["a"]), int(match["b"]), match["y"]
+        if len(year) == 2:
+            return _DateToken("dmy", True, {"day_first": None, "month_first": None}, bool(match["hh"]))
+        y = int(year)
+        readings = {
+            "day_first": _make_datetime(y, b, a, match),
+            "month_first": _make_datetime(y, a, b, match),
+        }
+        return _DateToken("dmy", False, readings, bool(match["hh"]))
+    return None
+
+
+def _format_dates(values: list[datetime | None], has_time: bool) -> list[str | None]:
+    fmt = "%Y-%m-%d %H:%M:%S" if has_time else "%Y-%m-%d"
+    return [v.strftime(fmt) if v is not None else None for v in values]
 
 
 # --------------------------------------------------------------------------- column
@@ -426,17 +472,94 @@ def _interpret_numbers(
 
 
 def _mostly_dates(present: pd.Series) -> bool:
-    return float(present.str.match(_LEGACY_DATE_RE).mean()) >= NUMERIC_LOOKING_RATIO
+    hits = sum(count for value, count in present.value_counts().items() if _parse_date_token(value) is not None)
+    return hits / len(present) >= NUMERIC_LOOKING_RATIO
 
 
 def _interpret_dates(
     text: pd.Series, present: pd.Series, original: pd.Series, date_order: str, native: bool = False
 ) -> ColumnInterpretation | None:
-    if not present.str.match(_LEGACY_DATE_RE).all():
+    cache = {v: _parse_date_token(v) for v in present.unique()}
+    tokens = {i: cache[v] for i, v in present.items()}
+    parsed = {i: t for i, t in tokens.items() if t is not None}
+    if len(parsed) < len(tokens):
+        if parsed and len(parsed) / len(tokens) >= NUMERIC_LOOKING_RATIO:
+            bad = [present[i] for i, t in tokens.items() if t is None]
+            return _date_flag("invalid_dates", original, f"Some values, such as “{bad[0]}”, are not dates in a recognised format.", bad)
         return None
-    parsed = pd.to_datetime(text, errors="coerce", format="mixed")
-    if not parsed[present.index].notna().all():
-        return None
-    has_time = (parsed.dropna() != parsed.dropna().dt.normalize()).any()
-    fmt = "%Y-%m-%d %H:%M:%S" if has_time else "%Y-%m-%d"
-    return ColumnInterpretation("datetime", parsed.dt.strftime(fmt).astype(object).where(parsed.notna(), None))
+
+    families = {t.family for t in parsed.values()}
+    if len(families) > 1:
+        return _date_flag(
+            "mixed_date_formats", original,
+            "Dates are written in more than one format (year first and day/month first).",
+            [present[i] for i in parsed],
+        )
+    if families == {"iso"}:
+        invalid = [present[i] for i, t in parsed.items() if t.readings["iso"] is None]
+        if invalid:
+            return _date_flag("invalid_dates", original, f"Some dates do not exist, such as “{invalid[0]}”.", invalid)
+        values = {i: t.readings["iso"] for i, t in parsed.items()}
+        order_rule = "year-month-day"
+    else:
+        two_digit = [present[i] for i, t in parsed.items() if t.two_digit_year]
+        if two_digit:
+            return _date_flag(
+                "two_digit_year", original,
+                "Two-digit years are not interpreted because the century is unknown.", two_digit,
+            )
+        declared = _DATE_DECLARED.get(date_order)
+        allowed = {declared} if declared else {"day_first", "month_first"}
+        impossible = [present[i] for i, t in parsed.items() if all(v is None for v in t.readings.values())]
+        if impossible:
+            return _date_flag("invalid_dates", original, f"Some dates do not exist, such as “{impossible[0]}”.", impossible)
+        for token in parsed.values():
+            allowed &= {o for o, v in token.readings.items() if v is not None}
+        if not allowed:
+            reason = (
+                "Some dates contradict the declared date order."
+                if declared
+                else "Some dates are only valid day-first and others only month-first."
+            )
+            return _date_flag("contradictory_dates", original, reason, [present[i] for i in parsed])
+        if len(allowed) == 2:
+            ambiguous = [present[i] for i, t in parsed.items() if t.readings["day_first"] != t.readings["month_first"]]
+            if ambiguous:
+                return _date_flag(
+                    "ambiguous_dates", original,
+                    f"Dates such as “{ambiguous[0]}” can be read day-first or month-first and nothing in the column "
+                    "decides which. Re-upload and choose the date order to use them as dates.",
+                    ambiguous,
+                )
+            order = "day_first"
+        else:
+            order = allowed.pop()
+        values = {i: t.readings[order] for i, t in parsed.items()}
+        order_rule = "day-month-year" if order == "day_first" else "month-day-year"
+        if declared:
+            order_rule += ", declared at upload"
+
+    # Only real (non-midnight) times make a column date-time, as before Phase 2.
+    has_time = any(v is not None and (v.hour or v.minute or v.second or v.microsecond) for v in values.values())
+    formatted = _format_dates(list(values.values()), has_time)
+    by_index = dict(zip(values.keys(), formatted))
+    stored = pd.Series([by_index.get(i) for i in text.index], index=text.index, dtype=object)
+    originals_needed = not native and any(present[i] != stored[i] for i in values)
+    status = "converted" if originals_needed else "plain"
+    return ColumnInterpretation(
+        "datetime",
+        stored,
+        status=status,
+        rule=order_rule if status == "converted" else None,
+        originals=original if originals_needed else None,
+        converted_count=len(values) if status == "converted" else 0,
+        examples=_examples([present[i] for i in values]) if status == "converted" else [],
+    )
+
+
+def _date_flag(issue: str, original: pd.Series, reason: str, examples: list[str]) -> ColumnInterpretation:
+    return ColumnInterpretation(
+        "text", original, status="flagged", issue=issue, restriction="strict",
+        reason=reason + " The column is kept as text and cannot be used for date calculations.",
+        examples=_examples(examples),
+    )
