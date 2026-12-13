@@ -5,8 +5,20 @@ __pycache__/
 .venv/
 venv/
 
-# Environment
+# Environment: never commit keys or local configuration (.env.example is the template)
 .env
+.env.*
+!.env.example
+
+# Evaluation harness (Phase 3): API key file, raw run outputs, temporary databases
+evals/.env
+evals/.env.*
+evals/results/
+evals/tmp/
+*.sqlite
+*.sqlite3
+.coverage
+.coverage.*
 
 # Local data
 data/
