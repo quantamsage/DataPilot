@@ -1,0 +1,19 @@
+{
+  "currency": "USD",
+  "unit": "per million tokens",
+  "source": "Anthropic published API prices (platform.claude.com pricing page), checked by hand",
+  "verified_on": "2026-12-13",
+  "max_age_days_for_live_runs": 7,
+  "notes": "Only prices checked on verified_on are listed. Cache-write prices are null on purpose: DataPilot does not use prompt caching, so any cache-write tokens make a call's cost unknown and the budget guard charges the full reservation. Fallback models not listed here are likewise unpriced.",
+  "model_aliases": {},
+  "model_aliases_note": "Design 3.4: a requested model id may be answered by a versioned id. List only verified pairs, as requested-id: [served ids]. Empty means any different served id is a mismatch.",
+  "models": {
+    "claude-haiku-5-5": {
+      "input": "0.10", "output": "0.50", "cache_read": null, "cache_write": null,
+      "long_context": {"above_input_tokens": 100000, "input": "0.50", "output": "2.50"}
+    },
+    "claude-sonnet-5-5": {"input": "2.00", "output": "10.00", "cache_read": "0.10", "cache_write": null},
+    "claude-opus-5-5": {"input": "4.00", "output": "20.00", "cache_read": "0.20", "cache_write": null},
+    "claude-fable-5-2": {"input": "8.00", "output": "40.00", "cache_read": "0.20", "cache_write": null}
+  }
+}
