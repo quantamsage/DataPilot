@@ -67,6 +67,108 @@ def check_duplicates(row_count: int, duplicate_rows: list[int]) -> list[QualityI
 # --------------------------------------------------------------------------- column checks
 
 
+# Findings for columns the upload could not read with confidence (interpretation.py, legacy.py).
+_INTERPRETATION_ISSUES: dict[str, tuple[str, str, str]] = {
+    # issue: (severity, title, recommendation)
+    "ambiguous_number_format": (
+        "medium",
+        "Number format could not be confirmed in “{name}”",
+        "Re-upload the file and choose its number format (decimal point or decimal comma).",
+    ),
+    "contradictory_number_format": (
+        "medium",
+        "Conflicting number formats in “{name}”",
+        "Make every value in the column use the same decimal separator, then re-upload.",
+    ),
+    "mixed_units": (
+        "medium",
+        "Different units or currencies in “{name}”",
+        "Split the values into one column per unit or currency (or convert them first), then re-upload.",
+    ),
+    "too_precise": (
+        "medium",
+        "Values in “{name}” are too precise to store as numbers",
+        "Keep the column as text, or round the values deliberately at the source if that precision is not needed.",
+    ),
+    "mixed_numbers_and_text": (
+        "medium",
+        "Mixed numbers and text in “{name}”",
+        "Replace placeholders (e.g. “unknown”, “-”) with empty cells, then re-upload.",
+    ),
+    "unrecognised_number_format": (
+        "medium",
+        "Numbers in an unsupported format in “{name}”",
+        "Export the numbers as plain digits (units in the column header), then re-upload.",
+    ),
+    "ambiguous_dates": (
+        "medium",
+        "Date order could not be confirmed in “{name}”",
+        "Re-upload the file and choose its date order (day first or month first), or use YYYY-MM-DD dates.",
+    ),
+    "contradictory_dates": (
+        "medium",
+        "Conflicting date orders in “{name}”",
+        "Make every date use the same order (preferably YYYY-MM-DD), then re-upload.",
+    ),
+    "invalid_dates": (
+        "medium",
+        "Invalid dates in “{name}”",
+        "Correct the dates listed below (for example 31 February, or 29 February in a non-leap year), then re-upload.",
+    ),
+    "two_digit_year": (
+        "medium",
+        "Two-digit years in “{name}”",
+        "Write years with four digits, then re-upload.",
+    ),
+    "mixed_date_formats": (
+        "medium",
+        "Mixed date formats in “{name}”",
+        "Write every date the same way (preferably YYYY-MM-DD), then re-upload.",
+    ),
+    "legacy_text_numbers": (
+        "high",
+        "Calculations blocked on “{name}”: re-upload needed",
+        "Re-upload the file so the column can be read as numbers. Earlier answers that used this column may be wrong.",
+    ),
+    "legacy_dates": (
+        "low",
+        "Date order of “{name}” was not checked",
+        "Re-upload the file if its dates were not written year-month-day.",
+    ),
+}
+
+
+def check_interpretation(profile: ColumnProfile) -> list[QualityIssue]:
+    """Report how a column could not be read with confidence, from the record made at upload."""
+    info = profile.interpretation or {}
+    issue = info.get("issue")
+    if not isinstance(issue, str) or issue not in _INTERPRETATION_ISSUES:
+        return []
+    severity, title, recommendation = _INTERPRETATION_ISSUES[issue]
+    stats: dict[str, object] = {}
+    if info.get("examples"):
+        stats["examples"] = list(info["examples"])[:MAX_EXAMPLES]
+    if info.get("restriction") == "strict":
+        stats["calculations"] = "blocked until re-uploaded"
+    return [
+        QualityIssue(
+            issue_type=issue,
+            severity=severity,  # type: ignore[arg-type]
+            title=title.format(name=profile.column_name),
+            columns=[profile.column_name],
+            explanation=str(info.get("reason") or ""),
+            recommendation=recommendation,
+            stats=stats,
+        )
+    ]
+
+
+def _interpretation_decided(profile: ColumnProfile) -> bool:
+    """True when the upload already decided how to read this text column (so the older heuristic is skipped)."""
+    info = profile.interpretation or {}
+    return bool(info.get("issue")) or info.get("status") in ("identifier", "original")
+
+
 def check_missing(profile: ColumnProfile, row_count: int) -> list[QualityIssue]:
     name = profile.column_name
     if profile.missing_count == 0:
@@ -339,7 +441,9 @@ def detect_issues(frame: pd.DataFrame, profiles: list[ColumnProfile], duplicate_
         issues += check_missing(profile, row_count)
         if profile.non_null_count == 0:
             continue
-        issues += check_inconsistent_types(series, profile)
+        issues += check_interpretation(profile)
+        if not _interpretation_decided(profile):
+            issues += check_inconsistent_types(series, profile)
         issues += check_outliers(series, profile)
         issues += check_whitespace(series, profile)
         issues += check_inconsistent_categories(series, profile)

@@ -106,8 +106,9 @@ def dataset_detail(
     datasets_engine: Engine = Depends(get_datasets_engine),
     settings: Settings = Depends(get_settings),
 ) -> Response:
-    preview = get_preview(datasets_engine, dataset, page=page, page_size=settings.preview_page_size)
+    # Profile first: it also records how older uploads' columns can be used.
     profile = get_or_create_profile(db, datasets_engine, dataset)
+    preview = get_preview(datasets_engine, dataset, page=page, page_size=settings.preview_page_size)
     context = {"user": user, "dataset": dataset, "preview": preview, "profile": profile, "active_tab": "overview"}
     return render(request, "datasets/detail.html", context)
 

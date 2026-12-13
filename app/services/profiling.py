@@ -17,7 +17,8 @@ from app.services.data_quality import detect_issues
 
 # Bump when the profile format or quality rules change: stored profiles with an
 # older version are recomputed on next view.
-PROFILE_VERSION = 1
+# 2: column units and interpretation; findings for flagged columns.
+PROFILE_VERSION = 2
 TOP_VALUES_LIMIT = 5
 MAX_VALUE_LENGTH = 100
 
@@ -85,6 +86,8 @@ def profile_column(series: pd.Series, column: ColumnInfo, row_count: int) -> Col
         column_name=column.column_name,
         original_name=column.original_name,
         detected_type=column.detected_type,
+        unit=column.unit,
+        interpretation=column.interpretation,
         non_null_count=len(present),
         missing_count=missing,
         missing_pct=round(100 * missing / row_count, 2) if row_count else 0.0,
@@ -105,16 +108,21 @@ def build_profile(frame: pd.DataFrame, columns: list[ColumnInfo]) -> DatasetProf
     """Profile a dataset table loaded with ``dataset_storage.read_table``."""
     row_count = len(frame)
     column_profiles = [profile_column(frame[c.column_name], c, row_count) for c in columns]
-    duplicate_mask = frame.duplicated(keep="first") if row_count else pd.Series(dtype=bool)
-    duplicate_rows = [int(i) + 1 for i in frame.index[duplicate_mask]]
+    # Companion "<column>_original" columns repeat uploaded text; they are profiled (so
+    # the page can show them) but not counted as data or checked a second time.
+    data_columns = [c.column_name for c in columns if not c.is_original]
+    data_frame = frame[data_columns]
+    duplicate_mask = data_frame.duplicated(keep="first") if row_count else pd.Series(dtype=bool)
+    duplicate_rows = [int(i) + 1 for i in data_frame.index[duplicate_mask]]
+    data_profiles = [p for p in column_profiles if not p.is_original]
 
     return DatasetProfile(
         version=PROFILE_VERSION,
         row_count=row_count,
-        column_count=len(columns),
-        total_cells=row_count * len(columns),
-        missing_cells=sum(c.missing_count for c in column_profiles),
+        column_count=len(data_columns),
+        total_cells=row_count * len(data_columns),
+        missing_cells=sum(c.missing_count for c in data_profiles),
         duplicate_row_count=len(duplicate_rows),
         columns=column_profiles,
-        issues=detect_issues(frame, column_profiles, duplicate_rows),
+        issues=detect_issues(data_frame, data_profiles, duplicate_rows),
     )

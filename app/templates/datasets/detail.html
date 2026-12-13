@@ -2,6 +2,7 @@
 {% block title %}{{ dataset.name }}{% endblock %}
 {% block content %}
 {% include "datasets/_header.html" %}
+{% include "datasets/_interpretation_notice.html" %}
 
 <div class="stats">
   <div class="stat">
@@ -57,7 +58,7 @@
     <table>
       <thead>
         <tr>
-          <th class="row-num">#</th><th>Column</th><th>Original header</th><th>Type</th>
+          <th class="row-num">#</th><th>Column</th><th>Original header</th><th>Type</th><th>Unit</th><th>How values were read</th>
           {% if profile %}<th class="num">Missing</th><th class="num">Unique</th><th>Summary</th>{% endif %}
         </tr>
       </thead>
@@ -69,6 +70,24 @@
           <td class="mono">{{ col.column_name }}</td>
           <td>{{ col.original_name }}</td>
           <td><span class="badge badge-{{ col.detected_type }}">{{ col.detected_type }}</span></td>
+          <td class="mono">{{ col.unit or "" }}</td>
+          {% set info = col.interpretation or {} %}
+          <td class="small reading">
+            {% if info.status == "original" %}
+              Uploaded text of <span class="mono">{{ info.source_column }}</span>, unchanged
+            {% elif info.issue %}
+              <span class="severity severity-{{ 'high' if info.issue == 'legacy_text_numbers' else 'medium' if info.restriction else 'low' }}">{{ "kept as text" if info.restriction else "not checked" }}</span>
+              {{ info.reason }}
+            {% elif info.status == "identifier" or info.restriction == "identifier" %}
+              Identifier: kept as text, no arithmetic
+            {% elif info.status == "converted" %}
+              Read with {{ info.rule }}{% if info.original_column %}; uploaded text kept in <span class="mono">{{ info.original_column }}</span>{% endif %}
+            {% elif info.status == "legacy" %}
+              <span class="muted">uploaded before formats were recorded</span>
+            {% else %}
+              <span class="muted">as written</span>
+            {% endif %}
+          </td>
           {% if cp %}
           <td class="num">{{ cp.missing_count | number }}{% if cp.missing_count %} <span class="muted small">({{ cp.missing_pct | stat }}%)</span>{% endif %}</td>
           <td class="num">{{ cp.unique_count | number }}</td>

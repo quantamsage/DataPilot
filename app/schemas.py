@@ -136,6 +136,8 @@ class ColumnProfile(BaseModel):
     column_name: str
     original_name: str
     detected_type: str
+    unit: str | None = None
+    interpretation: dict[str, Any] | None = None
     non_null_count: int
     missing_count: int
     missing_pct: float
@@ -144,6 +146,10 @@ class ColumnProfile(BaseModel):
     dates: DatetimeStats | None = None
     boolean: BooleanStats | None = None
     top_values: list[ValueCount] = []
+
+    @property
+    def is_original(self) -> bool:
+        return (self.interpretation or {}).get("status") == "original"
 
 
 Severity = Literal["high", "medium", "low", "info"]

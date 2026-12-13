@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.models import DataProfile, Dataset, DatasetColumn
 from app.schemas import ColumnInfo, DatasetProfile
 from app.services import dataset_storage
+from app.services.legacy import classify_legacy_columns
 from app.services.profiling import PROFILE_VERSION, build_profile
 
 logger = logging.getLogger(__name__)
@@ -36,11 +37,18 @@ def get_or_create_profile(db: Session, datasets_engine: Engine, dataset: Dataset
     """Return the stored profile, computing it if missing or outdated.
 
     Datasets uploaded before profiling existed (or under an older profile
-    version) are profiled lazily here. Returns None if profiling fails, so the
-    rest of the dataset page still works.
+    version) are profiled lazily here, after their columns get an
+    interpretation record (see ``legacy``). Returns None if profiling fails, so
+    the rest of the dataset page still works.
     """
+    try:
+        reclassified = classify_legacy_columns(db, datasets_engine, dataset)
+    except Exception:
+        db.rollback()
+        logger.exception("Could not classify legacy columns of dataset %s", dataset.id)
+        reclassified = False
     stored = dataset.profile
-    if stored is not None and stored.profile_data.get("version") == PROFILE_VERSION:
+    if not reclassified and stored is not None and stored.profile_data.get("version") == PROFILE_VERSION:
         return DatasetProfile.model_validate(stored.profile_data)
 
     try:

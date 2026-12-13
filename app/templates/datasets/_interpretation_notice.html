@@ -1,0 +1,28 @@
+{# Dataset-level notice for columns whose values could not be read with confidence. #}
+{% set flagged = dataset.columns | selectattr("interpretation") | selectattr("interpretation.restriction", "equalto", "strict") | rejectattr("interpretation.status", "equalto", "original") | list %}
+{% set legacy_numbers = flagged | selectattr("interpretation.issue", "equalto", "legacy_text_numbers") | list %}
+{% set legacy_dates = dataset.columns | selectattr("interpretation") | selectattr("interpretation.issue", "equalto", "legacy_dates") | list %}
+{% if legacy_numbers %}
+<div class="alert alert-error" data-testid="reupload-required">
+  <strong>Re-upload needed for calculations.</strong>
+  This dataset was uploaded before DataPilot checked number formats, and
+  {% for c in legacy_numbers %}<span class="mono">{{ c.column_name }}</span>{{ ", " if not loop.last }}{% endfor %}
+  {{ "is" if legacy_numbers | length == 1 else "are" }} stored as text that only looks like numbers.
+  Calculations on {{ "it" if legacy_numbers | length == 1 else "them" }} are blocked because they could give wrong answers
+  (earlier answers that used {{ "it" if legacy_numbers | length == 1 else "them" }} may be wrong). Upload the file again to fix this.
+</div>
+{% elif flagged %}
+<div class="alert alert-info" data-testid="flagged-columns">
+  <strong>Some values could not be read with confidence.</strong>
+  {% for c in flagged %}<span class="mono">{{ c.column_name }}</span>{{ ", " if not loop.last }}{% endfor %}
+  {{ "is" if flagged | length == 1 else "are" }} kept as text exactly as uploaded, so {{ "it" if flagged | length == 1 else "they" }}
+  can be counted, grouped and matched, but not used in calculations. See the Columns table or Data quality for why.
+</div>
+{% endif %}
+{% if legacy_dates %}
+<div class="alert alert-info" data-testid="legacy-dates">
+  The date order of
+  {% for c in legacy_dates %}<span class="mono">{{ c.column_name }}</span>{{ ", " if not loop.last }}{% endfor %}
+  was not checked when this dataset was uploaded. If the dates were not written year-month-day, upload the file again.
+</div>
+{% endif %}

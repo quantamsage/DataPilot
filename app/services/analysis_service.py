@@ -41,8 +41,18 @@ def _attempts_made(outcome: AnalysisOutcome) -> int:
 
 
 def restricted_columns(columns: list[ColumnInfo]) -> dict[str, str]:
-    """Columns the SQL validator must protect: name -> "strict" | "identifier"."""
-    return {c.column_name: c.restriction for c in columns if c.restriction}
+    """Columns the SQL validator must protect: name -> "strict" | "identifier".
+
+    A text column with no interpretation record (an older upload that could not
+    be classified) is treated as strict: refusing is safer than a wrong number.
+    """
+    restricted: dict[str, str] = {}
+    for column in columns:
+        if column.restriction:
+            restricted[column.column_name] = column.restriction
+        elif column.interpretation is None and column.detected_type == "text":
+            restricted[column.column_name] = "strict"
+    return restricted
 
 
 def ask_question(

@@ -203,3 +203,12 @@ canvas, img { max-width: 100%; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat-value { font-size: 1.25rem; }
 }
+
+/* Upload: optional number format and date order */
+select { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: #fff; width: 100%; }
+select:focus { outline: 2px solid var(--primary); outline-offset: -1px; }
+fieldset { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px 14px; margin: 0; }
+legend { font-weight: 500; padding: 0 4px; }
+fieldset p { margin: 0; }
+/* Columns table: explanations wrap instead of widening the table */
+td.reading { white-space: normal; min-width: 280px; max-width: 520px; }
