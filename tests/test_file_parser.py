@@ -40,7 +40,11 @@ def test_parse_csv_keeps_missing_values_as_null() -> None:
 
 def test_parse_csv_semicolon_delimiter() -> None:
     parsed = parse_upload("data.csv", b"name;score\nann;1,5\nben;2\n")
-    assert [c.column_name for c in parsed.columns] == ["name", "score"]
+    # "1,5" can only be a decimal comma (it is not valid thousands grouping), so the
+    # column is converted and the uploaded text is kept beside it.
+    assert [c.column_name for c in parsed.columns] == ["name", "score", "score_original"]
+    assert parsed.dataframe["score"].tolist() == [1.5, 2.0]
+    assert parsed.dataframe["score_original"].tolist() == ["1,5", "2"]
     assert len(parsed.dataframe) == 2
 
 
@@ -136,3 +140,75 @@ def test_text_values_are_stored_unmodified() -> None:
     detected, converted = detect_and_convert(pd.Series(["  North", "South ", "", "NA"]))
     assert detected == "text"
     assert converted.tolist() == ["  North", "South ", None, None]
+
+
+# --------------------------------------------------------------------- interpretation
+
+
+def _column(parsed, name: str):
+    return next(c for c in parsed.columns if c.column_name == name)
+
+
+def test_ambiguous_thousands_are_kept_as_text_and_flagged() -> None:
+    parsed = parse_upload("rev.csv", b"region,revenue\nA,\"1,200\"\nB,\"3,450\"\nC,\"10,000\"\n")
+    revenue = _column(parsed, "revenue")
+    assert revenue.detected_type == "text"
+    assert revenue.interpretation["issue"] == "ambiguous_number_format"
+    assert revenue.restriction == "strict"
+    assert parsed.dataframe["revenue"].tolist() == ["1,200", "3,450", "10,000"]
+    assert "revenue_original" not in parsed.dataframe  # the column itself is the original
+
+
+def test_declared_number_format_converts_and_keeps_originals() -> None:
+    content = b"region,revenue\nA,\"1,200\"\nB,\"3,450\"\nC,\"10,000\"\n"
+    parsed = parse_upload("rev.csv", content, number_format="dot_decimal")
+    revenue = _column(parsed, "revenue")
+    assert revenue.detected_type == "integer"
+    assert revenue.interpretation["status"] == "converted"
+    assert revenue.interpretation["original_column"] == "revenue_original"
+    assert sum(parsed.dataframe["revenue"].tolist()) == 14650
+    assert parsed.dataframe["revenue_original"].tolist() == ["1,200", "3,450", "10,000"]
+    companion = _column(parsed, "revenue_original")
+    assert companion.interpretation == {"status": "original", "source_column": "revenue", "restriction": "strict"}
+    assert [c.column_name for c in parsed.columns] == ["region", "revenue", "revenue_original"]
+
+
+def test_units_are_recorded() -> None:
+    parsed = parse_upload("p.csv", b"price,discount\n$1.50,10%\n$2.25,12.5%\n")
+    assert _column(parsed, "price").unit == "$"
+    assert _column(parsed, "discount").unit == "%"
+    assert parsed.dataframe["discount"].tolist() == [10.0, 12.5]
+
+
+def test_companion_name_does_not_collide() -> None:
+    parsed = parse_upload("p.csv", b"price,price_original\n$1.50,x\n$2.25,y\n")
+    names = [c.column_name for c in parsed.columns]
+    assert names == ["price", "price_original_2", "price_original"]
+    assert _column(parsed, "price").interpretation["original_column"] == "price_original_2"
+
+
+def test_unknown_declarations_are_rejected() -> None:
+    with pytest.raises(DatasetParseError, match="number format"):
+        parse_upload("a.csv", b"a\n1\n", number_format="locale")
+    with pytest.raises(DatasetParseError, match="date order"):
+        parse_upload("a.csv", b"a\n1\n", date_order="guess")
+
+
+def test_excel_native_numbers_are_not_reinterpreted() -> None:
+    rows = [["code", "amount", "when"], ["A", 1234.5, None], ["B", 0.1, None]]
+    from datetime import datetime as _dt
+
+    rows[1][2] = _dt(2024, 2, 1)
+    rows[2][2] = _dt(2024, 3, 1)
+    parsed = parse_upload("n.xlsx", make_xlsx(rows))
+    amount = _column(parsed, "amount")
+    assert amount.detected_type == "float"
+    assert parsed.dataframe["amount"].tolist() == [1234.5, 0.1]
+    assert "amount_original" not in parsed.dataframe
+    assert parsed.dataframe["when"].tolist() == ["2024-02-01", "2024-03-01"]
+
+
+def test_excel_text_cells_follow_the_same_rules_as_csv() -> None:
+    rows = [["amount"], ["1,200"], ["3,450"]]
+    parsed = parse_upload("t.xlsx", make_xlsx(rows))
+    assert _column(parsed, "amount").interpretation["issue"] == "ambiguous_number_format"
