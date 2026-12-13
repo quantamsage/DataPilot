@@ -132,6 +132,12 @@ def check_ingestion(dataset: datasets.Dataset, columns: list[ColumnInfo], row_co
             continue
         if f.name not in by_name:
             problems.append(f"column {f.name!r} (header {f.header!r}) was not created")
+    # Any conversion or flag DataPilot applied must have been declared: nothing silent.
+    for column in columns:
+        status = (column.interpretation or {}).get("status")
+        if status in ("converted", "flagged") and column.column_name not in dataset.declared:
+            rule = (column.interpretation or {}).get("rule") or (column.interpretation or {}).get("issue")
+            problems.append(f"{column.column_name}: undeclared {status} ({rule})")
     for name, expected in dataset.declared.items():
         column = by_name.get(name)
         if column is None:

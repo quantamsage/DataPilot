@@ -60,6 +60,10 @@ class Dataset:
     # Verbatim upload bytes (used only for files that already exist in the repo, e.g. samples/).
     source_file: Path | None = None
     csv_options: dict[str, str] = field(default_factory=dict)  # delimiter for rendering
+    # Places where DataPilot's real ingestion differs from the declaration, recorded rather
+    # than hidden: each is reported with results, and the ingestion test fails if one
+    # disappears (so a fix is noticed) or a new one appears.
+    known_deviations: tuple[str, ...] = ()
 
     def field(self, name: str) -> Field:
         for f in self.fields:
@@ -76,6 +80,7 @@ class Dataset:
             "records": [[_canonical(r.get(f.name)) for f in self.fields] for r in self.records],
             "upload_options": self.upload_options,
             "declared": self.declared,
+            "known_deviations": list(self.known_deviations),
             "csv_options": self.csv_options,
             "source_sha256": hashlib.sha256(self.source_file.read_bytes()).hexdigest() if self.source_file else None,
         }

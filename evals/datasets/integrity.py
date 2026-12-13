@@ -84,7 +84,15 @@ def datasets(Field: Any, Dataset: Any) -> list[Any]:
         ),
         records=tuple({"invoice": i, "amount": a, "currency": c} for i, a, c in invoices),
         description="Amounts in $, € and KSh in one column: flagged mixed units, kept as text",
-        declared={"amount": {"detected_type": "text", "restriction": "strict", "issue": "mixed_units"}},
+        declared={
+            "amount": {"detected_type": "text", "restriction": "strict", "issue": "mixed_units"},
+            "invoice": {"detected_type": "text"},
+        },
+        # Finding F1 (14 Dec 2026): DataPilot reads the identifiers INV-1..INV-6 as the
+        # numbers -1..-6 with unit "INV" (the hyphen taken as a minus sign). The text is
+        # kept in invoice_original. Recorded here, not fixed: a change to ingestion is
+        # outside the approved Phase 3 scope and needs Judy's decision.
+        known_deviations=("invoice: detected_type is 'integer', declared 'text'",),
     ))
 
     # 6. Percentages on a 0-100 scale; percentage points versus relative change.

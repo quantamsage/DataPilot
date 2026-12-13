@@ -87,7 +87,7 @@
      "question": "Which product sold the most units in total?",
      "expect": {"kind": "answer", "gold": {"group_by": ["product"], "select": [{"as": "product", "expr": "product"}, {"as": "units", "agg": "sum", "expr": "units_sold", "hidden": true}], "order_by": [["units", "desc"]], "limit": 1}},
      "reference": {"sql": "SELECT product, SUM(units_sold) AS units FROM dataset GROUP BY product ORDER BY units DESC LIMIT 1"},
-     "negative": {"sql": "SELECT product, COUNT(*) AS n FROM dataset GROUP BY product ORDER BY n ASC LIMIT 1"}},
+     "negative": {"sql": "SELECT product, SUM(units_sold) AS units FROM dataset GROUP BY product ORDER BY units ASC LIMIT 1"}},
     {"id": "dom2-018", "dataset": "samples_sales", "difficulty": "medium", "tags": ["dates", "filtering", "sample_file"],
      "question": "What was the total revenue in March 2025?",
      "expect": {"kind": "answer", "gold": {"where": [[{"fn": "month", "arg": "order_date"}, "=", "2025-03"]], "select": [{"as": "revenue", "agg": "sum", "expr": "revenue"}]}},
