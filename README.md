@@ -158,7 +158,9 @@ Questions to try on `sales.csv`: *"What was the total revenue by product?"*,
 
 Put an Anthropic API key in `.env` (`ANTHROPIC_API_KEY=...`) and restart. The
 default model is `claude-opus-5-5` with `AI_EFFORT=low`; both are configurable.
-Requests use structured JSON output and the API's server-side refusal fallback.
+Requests use structured JSON output and the API's server-side refusal fallback
+(if a safety classifier declines, the API may answer with a recommended fallback
+model). Set `AI_SERVER_FALLBACK=false` to require every answer from the configured model.
 
 ## Configuration
 
@@ -182,6 +184,7 @@ Settings come from environment variables or `.env` (see `.env.example`).
 | `AI_EFFORT` | `low` | `low`, `medium`, `high`, `xhigh` or `max` |
 | `AI_MAX_TOKENS` | `16000` | Output token limit per AI request |
 | `AI_TIMEOUT_SECONDS` | `60` | Timeout per AI request |
+| `AI_SERVER_FALLBACK` | `true` | Allow the API's server-side refusal fallback to another model; `false` sends neither the fallback beta nor `fallbacks` |
 | `AI_MAX_CORRECTIONS` | `2` | Correction attempts for a rejected or failed query (0–5) |
 | `AI_EXPLANATION_ROWS` | `50` | Result rows included in the explanation request |
 | `QUERY_MAX_ROWS` | `500` | Maximum rows a query may return |

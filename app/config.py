@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     ai_effort: str = "low"
     ai_max_tokens: int = Field(default=16000, ge=256)
     ai_timeout_seconds: float = Field(default=60.0, gt=0)
+    # Server-side fallback: if a safety classifier declines a request, the API may re-run it
+    # on a recommended fallback model. On by default. Switch off (AI_SERVER_FALLBACK=false)
+    # when every answer must come from the configured model, as in the evaluation harness.
+    ai_server_fallback: bool = True
     # How many times a rejected or failing query is sent back to the AI for correction.
     ai_max_corrections: int = Field(default=2, ge=0, le=5)
     # Rows from the query result included in the explanation prompt.

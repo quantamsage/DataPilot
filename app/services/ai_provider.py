@@ -51,12 +51,14 @@ class AnthropicProvider:
 
     # Server-side fallback: if a safety classifier declines, the API re-runs the
     # request on Anthropic's recommended fallback model instead of failing.
+    # Opt-in per request; left out entirely when ``ai_server_fallback`` is off.
     _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
     def __init__(self, settings: Settings, client: Any | None = None) -> None:
         self._model = settings.anthropic_model
         self._max_tokens = settings.ai_max_tokens
         self._effort = settings.ai_effort
+        self._server_fallback = settings.ai_server_fallback
         self._client = client or anthropic.Anthropic(
             api_key=settings.anthropic_api_key.get_secret_value(),
             timeout=settings.ai_timeout_seconds,
@@ -64,19 +66,21 @@ class AnthropicProvider:
         )
 
     def complete_json(self, system: str, user_message: str, schema: dict[str, Any]) -> dict[str, Any]:
+        request: dict[str, Any] = {
+            "model": self._model,
+            "max_tokens": self._max_tokens,
+            "system": system,
+            "messages": [{"role": "user", "content": user_message}],
+            "output_config": {
+                "effort": self._effort,
+                "format": {"type": "json_schema", "schema": schema},
+            },
+        }
+        if self._server_fallback:
+            request["betas"] = [self._FALLBACK_BETA]
+            request["fallbacks"] = "default"
         try:
-            response = self._client.beta.messages.create(
-                model=self._model,
-                max_tokens=self._max_tokens,
-                system=system,
-                messages=[{"role": "user", "content": user_message}],
-                output_config={
-                    "effort": self._effort,
-                    "format": {"type": "json_schema", "schema": schema},
-                },
-                betas=[self._FALLBACK_BETA],
-                fallbacks="default",
-            )
+            response = self._client.beta.messages.create(**request)
         except anthropic.AuthenticationError as exc:
             raise AIProviderError("The AI service rejected the API key.") from exc
         except anthropic.RateLimitError as exc:

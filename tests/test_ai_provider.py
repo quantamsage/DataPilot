@@ -1,5 +1,6 @@
 """AnthropicProvider response handling, using a stub client (no network, no key)."""
 
+import json
 from types import SimpleNamespace
 from typing import Any
 
@@ -91,6 +92,77 @@ def test_full_request_shape_is_pinned() -> None:
             "fallbacks": "default",
         }
     ]
+
+
+def test_server_fallback_is_on_by_default() -> None:
+    assert Settings(_env_file=None).ai_server_fallback is True
+
+
+def test_server_fallback_can_be_switched_off() -> None:
+    """With ai_server_fallback=False the request is identical except that the beta and
+    ``fallbacks`` are left out, so the API cannot answer with a different model."""
+    client = _client(_response('{"x": 1}'))
+    settings = Settings(
+        _env_file=None,
+        anthropic_api_key="test-key",
+        anthropic_model="claude-sonnet-5-5",
+        ai_effort="medium",
+        ai_max_tokens=12345,
+        ai_server_fallback=False,
+    )
+    AnthropicProvider(settings, client=client).complete_json("system text", "user text", SCHEMA)
+
+    assert client.beta.messages.calls == [
+        {
+            "model": "claude-sonnet-5-5",
+            "max_tokens": 12345,
+            "system": "system text",
+            "messages": [{"role": "user", "content": "user text"}],
+            "output_config": {"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMA}},
+        }
+    ]
+
+
+@pytest.mark.parametrize("fallback", [True, False])
+def test_real_sdk_accepts_the_request_and_sends_fallback_only_when_on(fallback: bool) -> None:
+    """The real SDK (not a stub) serialises the request; a mock transport answers. No network.
+
+    Checks what actually goes over the wire: the beta header and ``fallbacks`` body field
+    are present with the default setting and absent when it is switched off.
+    """
+    sent: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request)
+        return httpx2.Response(
+            200,
+            json={
+                "id": "msg_test", "type": "message", "role": "assistant", "model": "claude-opus-5-5",
+                "content": [{"type": "text", "text": '{"x": 7}'}], "stop_reason": "end_turn",
+                "stop_sequence": None, "usage": {"input_tokens": 3, "output_tokens": 2},
+            },
+        )
+
+    client = anthropic.Anthropic(
+        api_key="test-key", http_client=httpx2.Client(transport=httpx2.MockTransport(handler)), max_retries=0
+    )
+    settings = Settings(_env_file=None, anthropic_api_key="test-key", ai_server_fallback=fallback)
+    assert AnthropicProvider(settings, client=client).complete_json("s", "u", SCHEMA) == {"x": 7}
+
+    body = json.loads(sent[0].content)
+    beta_header = sent[0].headers.get("anthropic-beta")
+    if fallback:
+        assert body["fallbacks"] == "default"
+        assert beta_header == "server-side-fallback-2026-07-01"
+    else:
+        assert "fallbacks" not in body
+        assert beta_header is None
+    assert body["model"] == "claude-opus-5-5" and body["max_tokens"] == 16000
+
+
+def test_server_fallback_setting_reads_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AI_SERVER_FALLBACK", "false")
+    assert Settings(_env_file=None).ai_server_fallback is False
 
 
 def test_production_defaults_reach_the_request() -> None:
