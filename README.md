@@ -42,7 +42,15 @@ Captured from the running app with the bundled `samples/sales.csv` dataset.
 **Datasets**
 - Upload CSV (encoding and `, ; tab |` delimiter detection) or Excel `.xlsx` (first sheet).
 - Column names are cleaned into SQL-safe `snake_case`, and the original headers are kept.
-- Column types are detected automatically: integer, float, boolean, datetime, text.
+- Column types are detected conservatively: integer, float, boolean, datetime, text.
+  A column is converted only when every value reads one way. `1,234.56`, `1.234,56`,
+  `1 234,5`, `$5.25`, `10%` and `31/12/2024` are read when the column proves the
+  convention; `1,200` or `01/02/2024` alone could mean two things, so such a column is
+  kept as text and flagged instead of guessed. The upload form can declare the number
+  format and date order. Units are recorded as written (`$` is not assumed to be USD),
+  percentages are stored on a 0–100 scale, and the uploaded text of every converted
+  value is kept in a `<column>_original` column. See
+  [docs/numerical-data-integrity.md](docs/numerical-data-integrity.md).
 - Each upload is stored in its own isolated SQLite table.
 - Dashboard, dataset list, metadata and column view, paginated preview, deletion.
 
@@ -62,6 +70,11 @@ Captured from the running app with the bundled `samples/sales.csv` dataset.
   | Mixed numbers and text | Text column where ≥ 50% of values are numeric |
   | Formatted numbers | Thousands separators, currency symbols or `%` |
   | Inconsistent dates | Mostly-date text column with invalid or differently formatted entries |
+  | Ambiguous or contradictory formats | Number format or date order the column does not prove, or values that disagree |
+  | Mixed units | Different currencies or units in one column, or a unit on some values only |
+  | Invalid dates | Dates that do not exist (31/02, 29/02 in a non-leap year), two-digit years |
+  | Too precise | More digits than a number can store exactly (kept as text, not rounded) |
+  | Re-upload needed | Older upload whose text looks numeric: calculations blocked |
   | Whitespace | Values with leading or trailing spaces |
   | Inconsistent capitalisation | Categories differing only by case (`North` / `north`) |
   | Constant column | Only one distinct value |
@@ -194,6 +207,8 @@ app/
     auth_service.py      Registration, authentication, server-side sessions
     rate_limit.py        Sliding-window login and registration throttling
     file_parser.py       CSV/Excel validation and reading, column naming, type detection
+    interpretation.py    How a column is read: numbers, units, dates; or why it stays text
+    legacy.py            Interpretation records for datasets uploaded before Phase 2
     dataset_storage.py   Create, read and drop the per-dataset tables
     dataset_service.py   Upload orchestration, ownership checks, preview, deletion
     profiling.py         Pandas profiling
@@ -201,6 +216,7 @@ app/
     profile_service.py   Stored profiles and lazy re-profiling
     ai_provider.py       AIProvider interface + Anthropic implementation
     sql_validator.py     Parser-based validation of AI-generated SQL
+    sql_restrictions.py  No arithmetic, numeric comparison or sorting on unconfirmed text
     query_executor.py    Read-only, single-table, time- and row-limited execution
     analysis_pipeline.py Prompts; question -> SQL -> results -> explanation; corrections
     analysis_service.py  Runs questions for a user's dataset and stores history
@@ -231,13 +247,21 @@ table being reachable at all.
 | Detected type | SQLite type | Notes |
 | --- | --- | --- |
 | integer | INTEGER | Values with leading zeros (`007`) stay text |
-| float | REAL | |
+| float | REAL | Only if every value is stored exactly; otherwise kept as text |
 | boolean | INTEGER | `true`/`false` stored as 1/0 |
 | datetime | TEXT | ISO-8601, usable with SQLite date functions |
 | text | TEXT | Stored exactly as uploaded |
 
 Empty cells and the placeholders `NA`, `N/A`, `NaN`, `null` and `None` are stored as
-NULL, and fully empty rows are skipped. Nothing else is modified.
+NULL, and fully empty rows are skipped. When a value is converted from formatted text
+(`$1,200.50` to 1200.5, `31/12/2024` to `2024-12-31`), the text is kept unchanged in a
+`<column>_original` column. Each column's unit and how it was read are stored with
+its metadata.
+
+Columns kept as text because their format could not be confirmed are restricted in
+SQL: they can be selected, counted, grouped and matched against exact text, but the
+validator refuses arithmetic, casts, numeric comparisons and sorting on them,
+including through aliases, sub-queries and CTEs.
 
 ## Security model
 
@@ -338,7 +362,19 @@ Every test uses temporary databases. The AI is replaced by a scripted fake
 - **SQL layer:**
   - about 50 validator rejection cases (`test_sql_validator.py`);
   - the read-only executor, including raw SQL that skips the validator
-    (`test_query_executor.py`).
+    (`test_query_executor.py`);
+  - restricted columns: 34 allowed and 75 refused queries (casts, operators,
+    comparisons, nested expressions, CTEs, sub-queries), with every allowed query
+    run on real SQLite (`test_sql_restrictions.py`).
+- **Numerical data integrity:**
+  - 40 acceptance scenarios that must either convert exactly or be flagged, never
+    misread, plus the original `1,200 + 3,450 + 10,000 = 14,650` regression end to end
+    (`test_acceptance_numerical_integrity.py`);
+  - number and date interpretation, including round-trip property tests
+    (`test_number_interpretation.py`, `test_date_interpretation.py`);
+  - storage, percentages, pages and datasets uploaded before these checks
+    (`test_dataset_interpretation_storage.py`, `test_percentages_and_transparency.py`,
+    `test_legacy_datasets.py`).
 - **Correctness:** answers and charts on a realistic 240-row dataset, checked
   against values computed independently with pandas (`test_analysis_correctness.py`).
 - **Units:** parsing, profiling, quality checks, the chart builder, the AI provider,
@@ -361,10 +397,14 @@ Every test uses temporary databases. The AI is replaced by a scripted fake
 - Charts: at most 3 series, 50 bars or 500 line points; no scatter, stacked or
   dual-axis charts. Charts need JavaScript; the table always has every value.
 - **Parsing:**
-  - Ambiguous dates such as `01/02/2024` are read month-first.
-  - Numbers with thousands separators are stored as text; the quality page flags them.
-  - Date columns that mix formats but are all valid dates are normalised at upload,
-    so the mix can't be reported.
+  - Columns whose number format or date order can't be proved (`1,200`, `01/02/2024`)
+    stay text until re-uploaded with the format declared.
+  - Indian digit grouping (`1,23,456`), units such as `kg`, two-digit years and time
+    zones aren't interpreted (kept as text, flagged).
+  - Excel cells formatted as percentages arrive as fractions (0.1) without a `%` unit.
+  - REAL arithmetic is IEEE double; integers are exact.
+  - Datasets uploaded before these checks keep their tables; text that looks numeric
+    is blocked from calculations until the file is re-uploaded.
   - Only the first Excel sheet is imported, and `.xls` isn't supported.
 - Profiling loads the whole dataset into memory, which is fine within the upload limit.
 - On Python 3.10, SQLite's per-value size limit can't be lowered, so a query that
