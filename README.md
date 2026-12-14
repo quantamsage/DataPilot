@@ -158,7 +158,9 @@ Questions to try on `sales.csv`: *"What was the total revenue by product?"*,
 
 Put an Anthropic API key in `.env` (`ANTHROPIC_API_KEY=...`) and restart. The
 default model is `claude-opus-5-5` with `AI_EFFORT=low`; both are configurable.
-Requests use structured JSON output and the API's server-side refusal fallback.
+Requests use structured JSON output and the API's server-side refusal fallback
+(if a safety classifier declines, the API may answer with a recommended fallback
+model). Set `AI_SERVER_FALLBACK=false` to require every answer from the configured model.
 
 ## Configuration
 
@@ -182,6 +184,7 @@ Settings come from environment variables or `.env` (see `.env.example`).
 | `AI_EFFORT` | `low` | `low`, `medium`, `high`, `xhigh` or `max` |
 | `AI_MAX_TOKENS` | `16000` | Output token limit per AI request |
 | `AI_TIMEOUT_SECONDS` | `60` | Timeout per AI request |
+| `AI_SERVER_FALLBACK` | `true` | Allow the API's server-side refusal fallback to another model; `false` sends neither the fallback beta nor `fallbacks` |
 | `AI_MAX_CORRECTIONS` | `2` | Correction attempts for a rejected or failed query (0–5) |
 | `AI_EXPLANATION_ROWS` | `50` | Result rows included in the explanation request |
 | `QUERY_MAX_ROWS` | `500` | Maximum rows a query may return |
@@ -379,6 +382,27 @@ Every test uses temporary databases. The AI is replaced by a scripted fake
   against values computed independently with pandas (`test_analysis_correctness.py`).
 - **Units:** parsing, profiling, quality checks, the chart builder, the AI provider,
   the pipeline, history and the demo datasets.
+- **Evaluation harness (`tests/evals/`):** benchmark validation, gold answers and
+  their pandas cross-check, comparison rules, the budget guard, the recorder against
+  a mock HTTP transport, the 100%-agreement re-check reliability test, scoring,
+  replay, reports and the hold-out lock. These tests block all network access.
+
+## Real-model evaluation
+
+`evals/` holds a harness that measures real Claude models answering benchmark
+questions **through DataPilot's own validator, restrictions and read-only
+executor**. Answers are checked against gold answers computed independently from
+the source data. Methodology, scoring, budget guard and limitations:
+[`docs/evaluation.md`](docs/evaluation.md).
+
+It has been tested offline only. **No real-model results exist yet**, so this
+README makes no performance claims. The first paid run is a $5 pilot
+([`evals/PILOT.md`](evals/PILOT.md)) that needs explicit approval.
+
+```bash
+python -m evals.run --offline --limit 10      # harness self-test, no key, no cost
+python -m evals.report evals/results/<run id> # report with denominators and intervals
+```
 
 ## Known limitations
 
@@ -387,7 +411,10 @@ Every test uses temporary databases. The AI is replaced by a scripted fake
   the query matches what you meant, so the SQL is shown under every answer. The
   explanation's wording isn't checked automatically.
 - **Not yet run against the real Anthropic API.** Every automated and smoke test
-  used the scripted provider.
+  used the scripted provider. The evaluation harness for real models
+  (`docs/evaluation.md`) is built and tested offline; its pilot hasn't run.
+- **Invoice-style ids** such as `INV-1` are read as the number −1 with unit "INV"
+  (found while building the benchmark; a fix is proposed, not yet made).
 - Questions are independent: follow-ups don't carry context. They're answered
   synchronously, so the page waits for the AI (with a loading state).
 - **Rate limits are in memory.** They apply per server process and reset on
