@@ -53,7 +53,8 @@ def score_results(results: list[dict[str, Any]], work: Path, run_commit: str | N
             try:
                 prepared = workspace.prepare(item.dataset)
                 kinds = classify_attempts(result.get("attempts", []), prepared.table_name, prepared.restricted)
-                problem = evaluator_cache[item.id]
+                # A replay that cannot reproduce the recorded verdict is an evaluator problem too.
+                problem = result.get("replay_problem") or evaluator_cache[item.id]
             except UploadFailed as exc:
                 prepared, kinds, problem = None, [], f"re-check upload failed: {exc}"
             classified = classify(result, kinds, problem)

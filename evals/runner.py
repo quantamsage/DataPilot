@@ -44,7 +44,6 @@ from evals.workspace import UploadFailed, Workspace, evaluation_settings
 EVALS_DIR = Path(__file__).resolve().parent
 EVALS_ENV = EVALS_DIR / ".env"
 RESULTS_DIR = EVALS_DIR / "results"
-MAX_STORED_ROWS = 50
 # Settings a run must keep at their production defaults (design §3.9, decision D2).
 PRODUCTION_SETTINGS = (
     "ai_max_tokens", "ai_effort", "ai_timeout_seconds", "ai_max_corrections",
@@ -200,7 +199,9 @@ def _record(item: Item, model: str, rep: int, outcome: AnalysisOutcome, calls: l
         attempts=[{"sql": a.sql, "error": a.error} for a in outcome.attempts],
         explanation=outcome.explanation if outcome.status == "answered" else (outcome.explanation or outcome.error),
         result_columns=None if result is None else list(result.columns),
-        result_rows=None if result is None else [[_jsonable(v) for v in row] for row in result.rows[:MAX_STORED_ROWS]],
+        # Every row is stored (production caps results at query_max_rows, 500 by default),
+        # so a replay can re-derive each verdict from the stored result alone.
+        result_rows=None if result is None else [[_jsonable(v) for v in row] for row in result.rows],
         result_row_count=None if result is None else result.row_count,
         result_truncated=None if result is None else result.truncated,
         seeded_first_reply=bool(item.seed_first_reply),
