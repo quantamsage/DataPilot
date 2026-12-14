@@ -354,6 +354,8 @@ def _approved(tmp_path: Path, monkeypatch, env_file: Path, cap: str = "5.00") ->
     budget_md.write_text(f"| TEST-1 | {cap} | APPROVED | test | test |\n", encoding="utf-8")
     monkeypatch.setattr(cli, "check_approval", lambda approval, c: check_approval(approval, c, budget_md))
     monkeypatch.setattr(cli, "LEDGER", tmp_path / "ledger.jsonl")
+    from evals import scope
+    monkeypatch.setitem(scope.SCOPES, "TEST-1", scope.PILOT_MODELS)
     monkeypatch.setattr(runner, "EVALS_ENV", env_file)
     monkeypatch.setattr(cli, "git_state", lambda: {"commit": "a" * 40, "dirty": False})
 
@@ -393,19 +395,19 @@ def test_cli_live_refuses_when_the_estimate_exceeds_the_remaining_cap(tmp_path: 
 
 def test_cli_live_end_to_end_with_mock_api(tmp_path: Path, capsys, monkeypatch, env_file: Path) -> None:
     _approved(tmp_path, monkeypatch, env_file)
-    items = select_items(ITEMS, "dev", limit=6)
+    items = select_items(ITEMS, "dev", limit=1)
     api = MockAPI(items)
-    code = cli.main(["--live", "--models", "claude-haiku-5-5", "--limit", "6", "--approval", "TEST-1", "--cap", "5",
+    code = cli.main(["--live", "--models", "claude-haiku-5-5", "--limit", "1", "--approval", "TEST-1", "--cap", "5",
                      "--results-dir", str(tmp_path / "results")], client_factory=api.client_factory,
                     confirm=lambda p: "TEST-1", today=PRICING.verified_on)
     assert code == 0, capsys.readouterr().err
     [run_dir] = [p for p in (tmp_path / "results").iterdir() if p.name != "tmp"]
     results = [json.loads(line) for line in (run_dir / "items.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert len(results) == 6 and all(r["verdict"] in ("correct", "correct_refusal", "acceptable_refusal") for r in results)
+    assert len(results) == 1 and all(r["verdict"] in ("correct", "correct_refusal", "acceptable_refusal") for r in results)
     manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["mode"] == "live" and manifest["budget"]["approval"] == "TEST-1"
     assert Decimal(manifest["budget"]["charged_this_run_usd"]) > 0
     # The key appears nowhere: results, manifest, ledger.
     assert FAKE_KEY not in _files_text(tmp_path / "results") + (tmp_path / "ledger.jsonl").read_text(encoding="utf-8")
     sent_calls = sum(len(r["calls"]) for r in results)
-    assert sent_calls == len(api.requests) >= 6
+    assert sent_calls == len(api.requests) >= 1

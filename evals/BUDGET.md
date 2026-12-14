@@ -19,3 +19,10 @@ Notes:
   and the token usage the API reports. Anthropic's invoice is the authority. Set a
   spend limit in the Anthropic Console as a second safeguard.
 - Prices in `evals/pricing.json` must have been re-checked within 7 days of a paid run.
+
+Execution scope is enforced by `evals/scope.py`. Each model may claim the canonical
+first dev item once (smoke), then the canonical first 30 dev items once (pilot).
+Claims are persisted beside the budget ledger under its shared lock before API
+execution. A claim consumes the entire scheduled allowance even if interrupted;
+no automatic retries or refunds. Smoke claims do not certify smoke success: the
+operator must inspect smoke results before proceeding. Keep both ledgers intact.

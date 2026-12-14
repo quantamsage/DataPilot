@@ -34,6 +34,7 @@ from evals.runner import (
     write_results,
 )
 from evals.workspace import evaluation_settings
+from evals.scope import validate_scope, claim_scope
 
 LEDGER = RESULTS_DIR / "budget-ledger.jsonl"
 
@@ -121,11 +122,14 @@ def main(argv: list[str] | None = None, *, confirm=input, client_factory=product
         print(f"Already spent under {args.approval}: ${budget.prior_charged}. Remaining: ${budget.remaining}.")
         if planned > budget.remaining:
             raise RunError(f"planning estimate ${planned} exceeds the remaining cap ${budget.remaining}")
+        stage = validate_scope(args.approval, args.models, args.split, args.repetitions,
+                               [i.id for i in items], [i.id for i in select_items(all_items(), "dev", 30)])
         answer = confirm(f"This run makes PAID API calls. Type {args.approval} to start, anything else to cancel: ")
         if answer.strip() != args.approval:
             print("cancelled; nothing was sent")
             return 1
 
+        claim_scope(budget, args.models, stage)
         started = datetime.now(UTC).isoformat(timespec="seconds")
         live = LiveRun(budget=budget, pricing=pricing, root=work, client_factory=client_factory,
                        env_file=runner.EVALS_ENV)
