@@ -64,10 +64,25 @@ def _currency_symbols() -> str:
 
 
 _SC = _currency_symbols()
-# Units recognised around a number. Alphabetic forms are an explicit list (plus
-# 3-letter upper-case codes) so that "No 12" or "Item 7" are not read as amounts.
+# Pinned ISO 4217 snapshot from Debian iso-codes 4.18.0 (not a live registry).
+# Exclude XXX (no currency) and XTS (testing). Keep written aliases unchanged.
+_ISO_CODES = (
+    "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB "
+    "BOV BRL BSD BTN BWP BYN BZD CAD CDF CHE CHF CHW CLF CLP CNY COP COU CRC CUC "
+    "CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF "
+    "GTQ GYD HKD HNL HRK HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR "
+    "KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP "
+    "MRU MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP "
+    "PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD "
+    "SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD USN UYI "
+    "UYU UYW UZS VED VES VND VUV WST XAF XAG XAU XBA XBB XBC XBD XCD XDR XOF XPD "
+    "XPF XPT XSU XUA YER ZAR ZMW ZWL "
+).split()
+_ISO_UNIT = "|".join(_ISO_CODES)
+# Explicit units prevent arbitrary prefixes such as INV from becoming amounts.
 _UNIT = (
-    r"(?:R\$|US\$|A\$|C\$|NZ\$|HK\$|S\$|KShs?|Kshs?|Shs?|Rs\.?|Rp|kr|zł|Fr\.?|[A-Z]{3}"
+    r"(?:R\$|US\$|A\$|C\$|NZ\$|HK\$|S\$|KShs?|Kshs?|Shs?|Rs\.?|Rp|kr|zł|Fr\.?"
+    rf"|{_ISO_UNIT}"
     rf"|[{_SC}])"
 )
 _SIGN = r"[+\-−]"

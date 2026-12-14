@@ -36,7 +36,7 @@ Accounting negatives follow the same rule: `(1,200)` is still ambiguous without 
 Integers are values written without a fractional part or exponent; `4.0` and `3e2` stay decimal numbers, as before. A column that is at least half numbers but not entirely is kept as text (`mixed_numbers_and_text`), and so is one whose values mostly start like numbers in a format that is not interpreted (`5 kg`, `1,23,456`: `unrecognised_number_format`), because SQLite would read them by numeric prefix.
 
 ### 2.2 Units, currencies, percentages
-- Units are recorded **as written**: `$` stays `$`, never assumed to be USD **(approved)**. Recognised: any currency symbol (Unicode Sc), 3-letter uppercase codes (`USD`, `KES`), a short list of written forms (`KSh`, `Ksh`, `Sh`, `Rs`, `kr`, ...), and `%`.
+- Units are recorded **as written**: `$` stays `$`, never assumed to be USD **(approved)**. Recognised: any currency symbol (Unicode Sc), recognised ISO 4217 uppercase codes (`USD`, `KES`; pinned iso-codes 4.18.0 snapshot, excluding XXX and XTS), a short list of written forms (`KSh`, `Ksh`, `Sh`, `Rs`, `kr`, ...), and `%`.
 - One unit on every value: converted, unit stored on the column.
 - Mixed units, or a unit on some values and not others: stay text, flagged; arithmetic refused (mixed currencies cannot be added).
 - **Percentages (approved):** `10%` is stored as `10` with unit `%` (0-100 scale). The AI is told: to apply a percentage divide by 100 (10% of 500 = 500 × 10 / 100); the difference between two percentages is in percentage points; a relative change is (new − old) / old × 100.
@@ -125,3 +125,7 @@ Verified first: the stored tables are still vulnerable (`SUM` over a legacy `1,2
 - Restricted columns cannot be sorted even when the text order would be meaningful (strict columns only).
 - Legacy datasets: numeric precision already lost by the old parser (more than about 15 significant digits) cannot be detected, and legacy dates cannot be re-checked; both need a re-upload.
 - Time zones (`2024-01-05T10:00Z`) and fractional seconds beyond microseconds are not interpreted (text).
+
+### Phase 3 correction (F1)
+
+Unknown three-letter prefixes such as `INV-1` remain text. The frozen benchmark retains its historical F1 deviation declaration and fingerprint; current ingestion is expected to match the declared text type. The registry snapshot is intentionally static and may require future updates.

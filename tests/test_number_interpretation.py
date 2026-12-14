@@ -284,3 +284,37 @@ def test_ambiguous_renderings_are_never_converted_without_a_declaration(seed: in
         )
         if readings_differ:
             assert result.detected_type == "text" and result.issue == "ambiguous_number_format", texts
+
+
+@pytest.mark.parametrize("text", ["INV-1", "REF-123", "ORD-456", "123 INV", "XXX 100", "XTS 100"])
+def test_unknown_currency_codes_are_not_numbers(text):
+    assert parse_number_token(text) is None
+
+
+@pytest.mark.parametrize(("text", "unit", "value"), [
+    ("USD-100", "USD", Decimal(-100)),
+    ("KES 1,500.00", "KES", Decimal("1500.00")),
+    ("100 EUR", "EUR", Decimal(100)),
+    ("GBP 12", "GBP", Decimal(12)),
+    ("JPY 100", "JPY", Decimal(100)),
+    ("KSh 500", "KSh", Decimal(500)),
+])
+def test_recognised_currency_codes_preserve_amounts(text, unit, value):
+    token = parse_number_token(text)
+    assert token is not None
+    assert token.unit == unit
+    assert token.readings["dot"] == value
+
+
+def test_invoice_identifiers_remain_original_text():
+    values = [f"INV-{i}" for i in range(1, 7)]
+    result = _interp(values)
+    assert result.detected_type == "text"
+    assert result.values.tolist() == values
+
+
+def test_mixed_iso_currencies_remain_restricted():
+    result = _interp(["USD 100", "KES 200"])
+    assert result.detected_type == "text"
+    assert result.issue == "mixed_units"
+    assert result.restriction == "strict"

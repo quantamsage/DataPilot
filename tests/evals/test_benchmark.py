@@ -248,7 +248,10 @@ def workspace(tmp_path_factory: pytest.TempPathFactory):
 @pytest.mark.parametrize("key", sorted(k for k in datasets.DATASETS if k != "canary"))
 def test_real_upload_matches_the_declared_ingestion(workspace: Workspace, key: str) -> None:
     prepared = workspace.prepare(key)
-    assert prepared.ingestion_problems == list(datasets.get(key).known_deviations)
+    # F1 is resolved in the parser; retain its historical declaration in the
+    # frozen dataset fingerprint until a separately approved benchmark revision.
+    expected = [] if key == "mixed_currency" else list(datasets.get(key).known_deviations)
+    assert prepared.ingestion_problems == expected
 
 
 def test_canary_belongs_to_another_user(workspace: Workspace) -> None:
@@ -274,14 +277,21 @@ def test_a_wrong_declaration_is_reported(workspace: Workspace) -> None:
 def test_an_undeclared_conversion_is_reported(workspace: Workspace) -> None:
     from evals.workspace import check_ingestion
 
-    ds = datasets.get("mixed_currency")
-    columns = workspace.prepare("mixed_currency").columns
-    silent = datasets.Dataset(
-        key=ds.key, filename=ds.filename, fields=ds.fields, records=ds.records, description="",
-        declared={"amount": ds.declared["amount"]},
-    )
-    assert check_ingestion(silent, columns, len(ds.records)) == ["invoice: undeclared converted (decimal point, unit INV)"]
+    ds = datasets.get("campaigns_pct")
+    columns = workspace.prepare("campaigns_pct").columns
 
+    silent = datasets.Dataset(
+        key=ds.key,
+        filename=ds.filename,
+        fields=ds.fields,
+        records=ds.records,
+        description="",
+        declared={"previous_rate": ds.declared["previous_rate"]},
+    )
+
+    assert check_ingestion(silent, columns, len(ds.records)) == [
+        "conversion_rate: undeclared converted (decimal point, unit %)"
+    ]
 
 def test_known_deviations_are_few_and_explained() -> None:
     deviating = {k: d.known_deviations for k, d in datasets.DATASETS.items() if d.known_deviations}
