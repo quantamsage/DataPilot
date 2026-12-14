@@ -207,10 +207,29 @@ def check_missing(profile: ColumnProfile, row_count: int) -> list[QualityIssue]:
     ]
 
 
+def check_non_finite(series: pd.Series, profile: ColumnProfile) -> list[QualityIssue]:
+    if profile.detected_type not in ("integer", "float"):
+        return []
+    values = pd.to_numeric(series, errors="coerce")
+    count = int(values.isin([float("inf"), float("-inf")]).sum())
+    if not count:
+        return []
+    return [QualityIssue(
+        issue_type="non_finite_values",
+        severity="high",
+        title=f"Infinite values in “{profile.column_name}”",
+        columns=[profile.column_name],
+        explanation=f"{count} infinite value(s) are excluded from profiling statistics, but remain in the stored data.",
+        recommendation="Correct these values at the source before relying on numerical analysis.",
+        stats={"non_finite_count": count},
+    )]
+
+
 def check_outliers(series: pd.Series, profile: ColumnProfile) -> list[QualityIssue]:
     if profile.detected_type not in ("integer", "float"):
         return []
     values = pd.to_numeric(series, errors="coerce").dropna()
+    values = values[~values.isin([float("inf"), float("-inf")])]
     if len(values) < MIN_VALUES_FOR_OUTLIERS:
         return []
     q1, q3 = values.quantile(0.25), values.quantile(0.75)
@@ -231,7 +250,7 @@ def check_outliers(series: pd.Series, profile: ColumnProfile) -> list[QualityIss
             title=f"Potential outliers in “{name}”",
             columns=[name],
             explanation=(
-                f"{len(outliers):,} value(s) ({pct}% of non-missing values) fall outside the typical range "
+                f"{len(outliers):,} value(s) ({pct}% of finite numeric values) fall outside the typical range "
                 f"{round(lower, 4)} to {round(upper, 4)} (1.5 × interquartile range)."
             ),
             recommendation=(
@@ -444,6 +463,7 @@ def detect_issues(frame: pd.DataFrame, profiles: list[ColumnProfile], duplicate_
         issues += check_interpretation(profile)
         if not _interpretation_decided(profile):
             issues += check_inconsistent_types(series, profile)
+        issues += check_non_finite(series, profile)
         issues += check_outliers(series, profile)
         issues += check_whitespace(series, profile)
         issues += check_inconsistent_categories(series, profile)

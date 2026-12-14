@@ -81,11 +81,36 @@ def test_duplicate_records() -> None:
     assert issue.stats["example_rows"] == [3]
 
 
+@pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_profile_is_json_serialisable() -> None:
     frame = pd.DataFrame({"n": [float("nan"), float("inf"), 1.0]})
     profile = build_profile(frame, _cols(n="float"))
     restored = DatasetProfile.model_validate(profile.model_dump(mode="json"))
     assert restored == profile
+    col = _col(profile, "n")
+    assert col.numeric is not None
+    assert col.numeric.mean == col.numeric.min == col.numeric.max == 1.0
+    assert col.numeric.std is None
+    assert col.non_null_count == 2 and col.missing_count == 1
+    assert next(i for i in profile.issues if i.issue_type == "non_finite_values").stats == {"non_finite_count": 1}
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_all_infinite_values_have_no_numeric_stats() -> None:
+    profile = build_profile(pd.DataFrame({"n": [float("inf"), float("-inf")]}), _cols(n="float"))
+    assert _col(profile, "n").numeric is None
+    assert next(i for i in profile.issues if i.issue_type == "non_finite_values").stats == {"non_finite_count": 2}
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_outliers_use_only_finite_values() -> None:
+    values = [1, 2, 3, 4, 5, 6, 7, 100, float("inf"), float("-inf")]
+    frame = pd.DataFrame({"n": values})
+    profile = build_profile(frame, _cols(n="float"))
+    issue = next(i for i in profile.issues if i.issue_type == "outliers")
+    assert issue.stats["outlier_count"] == 1
+    assert issue.stats["outlier_pct"] == 12.5
+    assert frame["n"].tolist() == values
 
 
 # ------------------------------------------------------------------ storage integration

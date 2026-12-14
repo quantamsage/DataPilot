@@ -1,6 +1,6 @@
 """Session revocation, expiry, fixation, secret-key handling and login throttling."""
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -45,7 +45,7 @@ def test_session_row_stores_only_a_hash(app, auth_client: CSRFClient) -> None:
 
 
 def test_expired_session_is_rejected(auth_client: CSRFClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    later = datetime.utcnow() + timedelta(hours=13)  # default TTL is 12h
+    later = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=13)  # default TTL is 12h
     monkeypatch.setattr(auth_service, "_naive_utcnow", lambda: later)
     response = auth_client.get("/", follow_redirects=False)
     assert response.headers["location"] == "/login"

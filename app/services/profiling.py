@@ -18,7 +18,8 @@ from app.services.data_quality import detect_issues
 # Bump when the profile format or quality rules change: stored profiles with an
 # older version are recomputed on next view.
 # 2: column units and interpretation; findings for flagged columns.
-PROFILE_VERSION = 2
+# 3: non-finite numeric values excluded from statistics and explicitly flagged.
+PROFILE_VERSION = 3
 TOP_VALUES_LIMIT = 5
 MAX_VALUE_LENGTH = 100
 
@@ -40,7 +41,8 @@ def truncate(value: object) -> str:
 
 
 def numeric_values(series: pd.Series) -> pd.Series:
-    return pd.to_numeric(series, errors="coerce").dropna()
+    values = pd.to_numeric(series, errors="coerce").dropna()
+    return values[~values.isin([float("inf"), float("-inf")])]
 
 
 def _numeric_stats(series: pd.Series) -> NumericStats | None:

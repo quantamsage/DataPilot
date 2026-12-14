@@ -112,7 +112,7 @@ def test_classification_records_restrictions_without_touching_the_table(db, data
 def test_profile_is_recomputed_and_reports_the_reupload(db, databases, user) -> None:
     dataset = make_legacy_dataset(db, databases.datasets_engine, user)
     profile = get_or_create_profile(db, databases.datasets_engine, dataset)
-    assert profile is not None and profile.version == 2
+    assert profile is not None and profile.version == 3
     legacy = [i for i in profile.issues if i.issue_type == "legacy_text_numbers"]
     assert len(legacy) == 1 and legacy[0].severity == "high" and legacy[0].columns == ["revenue"]
     assert legacy[0].stats["examples"] == ["1,200", "3,450", "10,000"]
