@@ -17,6 +17,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from evals import runner
+from evals.benchmark import lock
 from evals.budget import Budget, BudgetError, check_approval
 from evals.estimate import describe, estimate
 from evals.manifest import build_manifest, git_state
@@ -62,6 +63,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--notes", default="", help="operator notes for the manifest")
     p.add_argument("--operator", default="", help="who ran it (recorded in the manifest)")
     p.add_argument("--results-dir", type=Path, default=RESULTS_DIR)
+    p.add_argument("--lock", type=Path, default=lock.LOCK_PATH, help=argparse.SUPPRESS)
     return p
 
 
@@ -72,6 +74,11 @@ def main(argv: list[str] | None = None, *, confirm=input, client_factory=product
         items = select_items(all_items(), args.split, args.limit, args.items)
         if not items:
             raise RunError("no items selected")
+        if args.split == "holdout":
+            try:
+                lock.require_valid(args.lock)  # design §3.7: hold-out never runs against a changed benchmark
+            except lock.LockError as exc:
+                raise RunError(str(exc)) from exc
         if args.repetitions < 1:
             raise RunError("--repetitions must be at least 1")
         run_id = new_run_id()
