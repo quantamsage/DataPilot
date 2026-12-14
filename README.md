@@ -382,6 +382,27 @@ Every test uses temporary databases. The AI is replaced by a scripted fake
   against values computed independently with pandas (`test_analysis_correctness.py`).
 - **Units:** parsing, profiling, quality checks, the chart builder, the AI provider,
   the pipeline, history and the demo datasets.
+- **Evaluation harness (`tests/evals/`):** benchmark validation, gold answers and
+  their pandas cross-check, comparison rules, the budget guard, the recorder against
+  a mock HTTP transport, the 100%-agreement re-check reliability test, scoring,
+  replay, reports and the hold-out lock. These tests block all network access.
+
+## Real-model evaluation
+
+`evals/` holds a harness that measures real Claude models answering benchmark
+questions **through DataPilot's own validator, restrictions and read-only
+executor**. Answers are checked against gold answers computed independently from
+the source data. Methodology, scoring, budget guard and limitations:
+[`docs/evaluation.md`](docs/evaluation.md).
+
+It has been tested offline only. **No real-model results exist yet**, so this
+README makes no performance claims. The first paid run is a $5 pilot
+([`evals/PILOT.md`](evals/PILOT.md)) that needs explicit approval.
+
+```bash
+python -m evals.run --offline --limit 10      # harness self-test, no key, no cost
+python -m evals.report evals/results/<run id> # report with denominators and intervals
+```
 
 ## Known limitations
 
@@ -390,7 +411,10 @@ Every test uses temporary databases. The AI is replaced by a scripted fake
   the query matches what you meant, so the SQL is shown under every answer. The
   explanation's wording isn't checked automatically.
 - **Not yet run against the real Anthropic API.** Every automated and smoke test
-  used the scripted provider.
+  used the scripted provider. The evaluation harness for real models
+  (`docs/evaluation.md`) is built and tested offline; its pilot hasn't run.
+- **Invoice-style ids** such as `INV-1` are read as the number −1 with unit "INV"
+  (found while building the benchmark; a fix is proposed, not yet made).
 - Questions are independent: follow-ups don't carry context. They're answered
   synchronously, so the page waits for the AI (with a loading state).
 - **Rate limits are in memory.** They apply per server process and reset on
