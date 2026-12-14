@@ -203,3 +203,36 @@ def test_ledger_never_contains_prompts_or_keys(tmp_path: Path) -> None:
     budget.settle(budget.reserve(Decimal("0.1"), "core-001/sql"), SimpleNamespace(usd=Decimal("0.01"), reason="ok"))
     keys = {k for line in ledger.read_text(encoding="utf-8").splitlines() for k in json.loads(line)}
     assert keys <= {"type", "id", "approval", "run_id", "amount", "label", "at", "charged", "estimated", "reason"}
+
+
+def test_stale_budget_instances_cannot_overspend(tmp_path):
+    ledger = tmp_path / 'ledger.jsonl'
+    first = Budget('RUN-1', Decimal(5), ledger, 'first')
+    second = Budget('RUN-1', Decimal(5), ledger, 'second')
+    first.reserve(Decimal(3), 'first')
+    with pytest.raises(BudgetExceeded):
+        second.reserve(Decimal(3), 'second')
+
+
+def test_locked_ledger_refuses_second_writer(tmp_path):
+    ledger = tmp_path / 'ledger.jsonl'
+    first = Budget('RUN-1', Decimal(5), ledger, 'first')
+    second = Budget('RUN-1', Decimal(5), ledger, 'second')
+    with first._locked(), pytest.raises(BudgetError, match='locked'):
+        second.reserve(Decimal(1), 'second')
+
+
+@pytest.mark.parametrize('bad', ['duplicate', 'orphan', 'negative', 'nan', 'wrong_run', 'duplicate_settle'])
+def test_inconsistent_ledger_refused(tmp_path, bad):
+    ledger = tmp_path / 'ledger.jsonl'
+    reserve = dict(type='reserve', id='a', approval='RUN-1', run_id='r', amount='1')
+    settle = dict(type='settle', id='a', approval='RUN-1', run_id='r', charged='0.5')
+    entries = {
+        'duplicate': [reserve, reserve], 'orphan': [settle],
+        'negative': [dict(reserve, amount='-1')], 'nan': [dict(reserve, amount='NaN')],
+        'wrong_run': [reserve, dict(settle, run_id='other')],
+        'duplicate_settle': [reserve, settle, settle],
+    }[bad]
+    ledger.write_text('\n'.join(map(json.dumps, entries)) + '\n', encoding='utf-8')
+    with pytest.raises(BudgetError):
+        Budget('RUN-2', Decimal(5), ledger, 'new')

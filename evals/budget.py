@@ -21,6 +21,8 @@ the Anthropic Console as well.
 """
 
 import json
+import os
+from contextlib import contextmanager
 import re
 import uuid
 from dataclasses import dataclass
@@ -60,6 +62,8 @@ def read_approvals(path: Path = BUDGET_MD) -> dict[str, Approval]:
             cap = Decimal(match["cap"].strip().lstrip("$"))
         except InvalidOperation as exc:
             raise BudgetError(f"BUDGET.md: approval {approval_id} has an unreadable cap {match['cap']!r}") from exc
+        if not cap.is_finite() or cap <= 0:
+            raise BudgetError(f"BUDGET.md: approval {approval_id} has an invalid cap")
         if approval_id in approvals:
             raise BudgetError(f"BUDGET.md: approval {approval_id} is listed twice")
         approvals[approval_id] = Approval(approval_id, cap, match["status"].strip())
@@ -68,7 +72,7 @@ def read_approvals(path: Path = BUDGET_MD) -> dict[str, Approval]:
 
 def check_approval(approval_id: str, cap: Decimal, path: Path = BUDGET_MD) -> Approval:
     """The approval a paid run will spend under; raises unless it is usable."""
-    if cap <= 0:
+    if not cap.is_finite() or cap <= 0:
         raise BudgetError("--cap must be a positive amount in USD")
     approvals = read_approvals(path)
     approval = approvals.get(approval_id)
@@ -96,37 +100,77 @@ class Budget:
     """Reserve-then-settle spending against ``cap``, shared across runs via the ledger."""
 
     def __init__(self, approval_id: str, cap: Decimal, ledger_path: Path, run_id: str) -> None:
+        if not cap.is_finite() or cap <= 0:
+            raise BudgetError("cap must be finite and positive")
         self.approval_id = approval_id
         self.cap = cap
         self.ledger_path = ledger_path
         self.run_id = run_id
         self._open: dict[str, Reservation] = {}
-        self.prior_charged = self._load_prior()
+        with self._locked():
+            self.prior_charged = self._load_prior()
         self.charged = Decimal(0)
         self.unknown_cost_calls = 0
+
+    @contextmanager
+    def _locked(self):
+        """Serialize ledger transactions across processes; OS releases on exit/crash."""
+        self.ledger_path.parent.mkdir(parents=True, exist_ok=True)
+        path = self.ledger_path.with_name(self.ledger_path.name + ".lock")
+        with path.open("a+b") as handle:
+            handle.seek(0, os.SEEK_END)
+            if handle.tell() == 0:
+                handle.write(b"0")
+                handle.flush()
+            handle.seek(0)
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                raise BudgetError("budget ledger is locked; refusing to spend") from exc
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                if os.name == "nt":
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
     def _load_prior(self) -> Decimal:
         if not self.ledger_path.exists():
             return Decimal(0)
-        reserved: dict[str, Decimal] = {}
-        settled: dict[str, Decimal] = {}
+        reserved = {}
+        settled = {}
         for number, line in enumerate(self.ledger_path.read_text(encoding="utf-8").splitlines(), 1):
             if not line.strip():
                 continue
             try:
                 entry = json.loads(line)
-                if entry["approval"] != self.approval_id:
-                    continue
+                rid, approval, run = (entry[k] for k in ("id", "approval", "run_id"))
+                if not all(isinstance(v, str) and v for v in (rid, approval, run)):
+                    raise ValueError("invalid identity")
                 if entry["type"] == "reserve":
-                    reserved[entry["id"]] = Decimal(entry["amount"])
+                    amount = Decimal(entry["amount"])
+                    if rid in reserved or not amount.is_finite() or amount <= 0:
+                        raise ValueError("invalid reservation")
+                    reserved[rid] = (approval, run, amount)
                 elif entry["type"] == "settle":
-                    settled[entry["id"]] = Decimal(entry["charged"])
+                    amount = Decimal(entry["charged"])
+                    if (rid not in reserved or rid in settled or reserved[rid][:2] != (approval, run)
+                            or not amount.is_finite() or amount < 0):
+                        raise ValueError("invalid settlement")
+                    settled[rid] = amount
                 else:
                     raise ValueError(entry["type"])
             except (ValueError, KeyError, TypeError, InvalidOperation) as exc:
-                raise BudgetError(f"budget ledger line {number} is unreadable; refusing to spend") from exc
-        # A reservation that was never settled (crash, kill) counts in full.
-        return sum((settled.get(rid, amount) for rid, amount in reserved.items()), Decimal(0))
+                raise BudgetError(f"budget ledger line {number} is unreadable or inconsistent; refusing to spend") from exc
+        return sum((settled.get(rid, amount) for rid, (approval, _, amount) in reserved.items()
+                    if approval == self.approval_id), Decimal(0))
 
     @property
     def outstanding(self) -> Decimal:
@@ -145,34 +189,36 @@ class Budget:
         with self.ledger_path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, sort_keys=True) + "\n")
             handle.flush()
+            os.fsync(handle.fileno())
 
     def reserve(self, amount: Decimal, label: str) -> Reservation:
-        if amount <= 0:
-            raise BudgetError("a reservation must be positive")
-        if self.total_committed + amount > self.cap:
-            raise BudgetExceeded(
-                f"stopping before {label}: committed ${self.total_committed:.4f} + worst case ${amount:.4f} "
-                f"would exceed the cap ${self.cap}"
-            )
-        reservation = Reservation(uuid.uuid4().hex, amount, label)
-        self._write({"type": "reserve", "id": reservation.id, "approval": self.approval_id, "run_id": self.run_id,
-                     "amount": str(amount), "label": label, "at": _now()})
-        self._open[reservation.id] = reservation
-        return reservation
+        if not amount.is_finite() or amount <= 0:
+            raise BudgetError("a reservation must be finite and positive")
+        with self._locked():
+            committed = self._load_prior()
+            if committed + amount > self.cap:
+                raise BudgetExceeded(f"stopping before {label}: committed ${committed:.4f} + worst case ${amount:.4f} would exceed the cap ${self.cap}")
+            reservation = Reservation(uuid.uuid4().hex, amount, label)
+            self._write({"type": "reserve", "id": reservation.id, "approval": self.approval_id, "run_id": self.run_id,
+                         "amount": str(amount), "label": label, "at": _now()})
+            self._open[reservation.id] = reservation
+            return reservation
 
     def settle(self, reservation: Reservation, estimate: CostEstimate) -> Decimal:
-        if reservation.id not in self._open:
-            raise BudgetError(f"reservation {reservation.id} is not open")
-        del self._open[reservation.id]
-        if estimate.usd is None:
-            charged = reservation.amount
-            self.unknown_cost_calls += 1
-        else:
+        with self._locked():
+            self._load_prior()
+            if self._open.get(reservation.id) != reservation:
+                raise BudgetError(f"reservation {reservation.id} is not open")
             charged = estimate.usd
-        self._write({"type": "settle", "id": reservation.id, "approval": self.approval_id, "run_id": self.run_id,
-                     "charged": str(charged), "estimated": str(estimate.usd), "reason": estimate.reason, "at": _now()})
-        self.charged += charged
-        return charged
+            unknown = charged is None or not charged.is_finite() or charged < 0
+            if unknown:
+                charged = reservation.amount
+            self._write({"type": "settle", "id": reservation.id, "approval": self.approval_id, "run_id": self.run_id,
+                         "charged": str(charged), "estimated": str(estimate.usd), "reason": estimate.reason, "at": _now()})
+            del self._open[reservation.id]
+            self.charged += charged
+            self.unknown_cost_calls += int(unknown)
+            return charged
 
     def summary(self) -> dict[str, str | int]:
         return {
