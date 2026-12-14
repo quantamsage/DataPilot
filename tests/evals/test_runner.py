@@ -183,7 +183,9 @@ def test_live_run_records_every_call(tmp_path: Path, env_file: Path) -> None:
         assert call["requested_model"] == call["served_model"] == "claude-haiku-5-5"
         assert not call["model_mismatch"] and call["request_id"] == "req_test"
         assert call["usage"]["input_tokens"] == 1000 and call["latency_seconds"] is not None
-        assert Decimal(call["charged_usd"]) == Decimal(1000) * Decimal("0.10") / 10**6 + Decimal(200) * Decimal("0.50") / 10**6
+        assert Decimal(call["estimated_cost_usd"]) == Decimal(1000) * Decimal("0.10") / 10**6 + Decimal(200) * Decimal("0.50") / 10**6
+        held = Decimal(call["reserved_usd"])
+        assert Decimal(call["charged_usd"]) == Decimal(call["estimated_cost_usd"]) + held - held / 3
         assert call["params"] == {"max_tokens": 16000, "effort": "low", "betas": [], "fallbacks": None}
     # The correction probe's seeded first reply is local: the API sees one SQL call for it.
     corr_sql = [c for c in results[2].calls if c["phase"] == "sql"]

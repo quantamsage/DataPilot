@@ -26,3 +26,9 @@ Claims are persisted beside the budget ledger under its shared lock before API
 execution. A claim consumes the entire scheduled allowance even if interrupted;
 no automatic retries or refunds. Smoke claims do not certify smoke success: the
 operator must inspect smoke results before proceeding. Keep both ledgers intact.
+
+SDK retries remain configured as in production. Successful responses report only
+observable usage; the budget retains the worst-case allowance for all configured
+SDK retries in addition to the response estimate, even if no retry occurred.
+This may exhaust the pilot cap early. Re-estimate feasibility before approval;
+do not increase the cap or change retry settings without explicit approval.

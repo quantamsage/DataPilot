@@ -204,3 +204,14 @@ def estimate_cost(pricing: Pricing, requested_model: str, served_model: str, usa
                 return CostEstimate(None, f"cache-write tokens with no verified price for {model}")
             total += cache_write * rates.cache_write
     return CostEstimate(total / MILLION, f"{len(entries)} attempt(s) priced from pricing.json")
+
+
+def retry_adjusted_cost(estimate: CostEstimate, held: Decimal, retries: int) -> CostEstimate:
+    """Retain allowance for SDK attempts whose usage is not observable."""
+    if estimate.usd is None or not estimate.usd.is_finite() or estimate.usd < 0:
+        return CostEstimate(None, "unpriceable response; full reservation retained")
+    if retries < 0:
+        raise ValueError("retries must be nonnegative")
+    allowance = held - held / (1 + retries)
+    return CostEstimate(estimate.usd + allowance,
+                        f"{estimate.reason}; retained worst-case allowance for {retries} unobserved SDK retries")

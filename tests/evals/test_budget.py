@@ -236,3 +236,17 @@ def test_inconsistent_ledger_refused(tmp_path, bad):
     ledger.write_text('\n'.join(map(json.dumps, entries)) + '\n', encoding='utf-8')
     with pytest.raises(BudgetError):
         Budget('RUN-2', Decimal(5), ledger, 'new')
+
+
+@pytest.mark.parametrize("retries,expected", [(0, "0.1"), (1, "1.6"), (2, "2.1")])
+def test_retry_allowance_retained(retries, expected):
+    from evals.pricing import CostEstimate, retry_adjusted_cost
+    assert retry_adjusted_cost(CostEstimate(Decimal("0.1"), "usage"), Decimal(3), retries).usd == Decimal(expected)
+
+
+@pytest.mark.parametrize("value", [None, Decimal("NaN"), Decimal("-1")])
+def test_retry_unknown_cost_retains_full_reservation(tmp_path, value):
+    from evals.pricing import CostEstimate, retry_adjusted_cost
+    budget = Budget("RUN-1", Decimal(5), tmp_path / "ledger", "run")
+    held = budget.reserve(Decimal(3), "call")
+    assert budget.settle(held, retry_adjusted_cost(CostEstimate(value, "usage"), held.amount, 2)) == Decimal(3)

@@ -25,7 +25,7 @@ import anthropic
 
 from app.config import Settings
 from evals.budget import Budget
-from evals.pricing import CostEstimate, Pricing, estimate_cost, reservation
+from evals.pricing import CostEstimate, Pricing, estimate_cost, reservation, retry_adjusted_cost
 
 PRODUCTION_MAX_RETRIES = 2  # app.services.ai_provider.AnthropicProvider uses the same
 
@@ -146,8 +146,9 @@ class RecordingClient:
         record.fallback_used = _fallback_served(usage)
         estimate = estimate_cost(self._pricing, record.requested_model, record.served_model or "", usage)
         record.estimated_cost_usd = None if estimate.usd is None else str(estimate.usd)
-        record.charged_usd = str(self._budget.settle(held, estimate))
-        record.cost_note = estimate.reason
+        adjusted = retry_adjusted_cost(estimate, held.amount, self._retries)
+        record.charged_usd = str(self._budget.settle(held, adjusted))
+        record.cost_note = adjusted.reason
         return response
 
 
