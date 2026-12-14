@@ -68,6 +68,8 @@ def judge(item: Item, outcome: AnalysisOutcome) -> Verdict:
         if result is None:
             return Verdict("failed", "answered without a result")
         comparison = compare(gold_for(item.dataset, item.gold_spec), result.columns, result.rows, result.truncated)
+        if comparison.evaluator_limit:
+            return Verdict("evaluator_limit", comparison.reason)
         return Verdict("correct" if comparison.match else "incorrect", comparison.reason)
 
     if outcome.status == "answered":

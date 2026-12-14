@@ -38,7 +38,6 @@ import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from itertools import product
 from typing import Any
 
 from evals.gold import GoldAnswer, Month, Quarter
@@ -61,6 +60,7 @@ class Context:
 class Comparison:
     match: bool
     reason: str
+    evaluator_limit: bool = False
 
 
 def _decimal(value: Any) -> Decimal | None:
@@ -87,11 +87,13 @@ def _places(value: Decimal) -> int:
 
 def numbers_match(gold: Decimal | int, got: Any, round_places: int | None) -> bool:
     actual = _decimal(got)
-    if actual is None:
+    if actual is None or not actual.is_finite():
         return False
     if isinstance(gold, int) and not isinstance(gold, bool) and round_places is None:
         return actual == Decimal(gold)
     exact = Decimal(gold)
+    if not exact.is_finite():
+        return False
     tolerance = max(REL_TOLERANCE * abs(exact), Decimal("1e-12"))
     if round_places is not None:
         half = Decimal(5).scaleb(-(round_places + 1))
@@ -219,12 +221,18 @@ def compare(gold: GoldAnswer, columns: list[str], rows: list[list[Any]], truncat
         return Comparison(False, f"no result column matches {missing}")
     places = [gold.round.get(n) for n in gold.columns]
     tried = 0
-    for assignment in product(*candidates):
-        if len(set(assignment)) != len(assignment):
-            continue
+    def assignments(prefix=()):
+        if len(prefix) == len(candidates):
+            yield prefix
+            return
+        for k in candidates[len(prefix)]:
+            if k not in prefix:
+                yield from assignments((*prefix, k))
+
+    for assignment in assignments():
         tried += 1
         if tried > MAX_COLUMN_ASSIGNMENTS:
-            return Comparison(False, "too many ambiguous column assignments (evaluator limit)")
+            return Comparison(False, "too many ambiguous column assignments (evaluator limit)", evaluator_limit=True)
         projected = [[row[k] for k in assignment] for row in rows]
         if gold.ordered:
             ok = all(

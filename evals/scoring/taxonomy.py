@@ -94,6 +94,9 @@ def classify(result: dict[str, Any], kinds: list[AttemptKind], evaluator_problem
         return Classified(None, "evaluator", "evaluator",
                           f"provider error the recorder cannot explain: {result.get('explanation')}", kind_json)
 
+    if verdict == "evaluator_limit":
+        return Classified(None, "evaluator", "evaluator", result.get("reason", "comparison limit"), kind_json)
+
     if verdict in VERDICT_OUTCOMES:
         outcome = VERDICT_OUTCOMES[verdict]
         failure = None if outcome in ("correct", "refused_correctly") else "model"

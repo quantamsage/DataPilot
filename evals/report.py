@@ -127,7 +127,8 @@ def render_markdown(report: dict[str, Any]) -> str:
         lines += [
             f"| Latency per call p50 / p95 (s) | {lat['per_call_p50'] or 'unavailable'} / {lat['per_call_p95'] or 'unavailable'} | measured |",
             f"| Latency per item p50 / p95 (s) | {lat['per_item_p50'] or 'unavailable'} / {lat['per_item_p95'] or 'unavailable'} | measured |",
-            f"| Cost total / per question / per correct answer (USD) | {cost['total']} / {cost['per_attempted_question'] or 'unavailable'} / {cost['per_correct_answer'] or 'unavailable'} | estimated |",
+            f"| Reported usage estimate (USD) | {cost['reported_usage_estimate_total']} ({cost['calls_with_usage_estimate']}/{cost['calls_total']} calls) | estimated |",
+            f"| Budget charge total / per question / per correct answer (USD) | {cost['total']} / {cost['per_attempted_question'] or 'unavailable'} / {cost['per_correct_answer'] or 'unavailable'} | estimated |",
             "",
         ]
         if m["explanation_flags"]:
@@ -172,7 +173,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines += ["", "## Limitations", "",
               "- Results hold only for these model versions, this benchmark version, these settings and this date.",
               "- We wrote the benchmark ourselves; the hold-out split partly offsets that.",
-              "- Costs are estimates from published prices and reported usage, not billing data.",
+              "- Budget charges include conservative retry allowances and unknown-cost reservations. Reported usage estimates cover only calls with available estimates. Neither is actual provider billing.",
               "- SDK retries happen inside one call, so a retried-then-successful call looks like one clean call.",
               "- Attempt kinds are reconstructed offline (design §7.3), not observed during the run.", ""]
     return "\n".join(lines)

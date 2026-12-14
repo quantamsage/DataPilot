@@ -72,7 +72,7 @@ def _result_numbers(rows: list[list[Any]], row_count: int | None) -> list[Decima
                 values.extend(d for d in (_to_decimal(m) for m in _NUMBER.findall(cell)) if d is not None)
     if row_count is not None:
         values.append(Decimal(row_count))
-    return values
+    return [v for v in values if v.is_finite()]
 
 
 def _supported(written: Decimal, places: int, multiplier: int, known: list[Decimal]) -> bool:

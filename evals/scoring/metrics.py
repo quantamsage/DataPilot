@@ -114,6 +114,7 @@ def model_metrics(scored: list[dict[str, Any]]) -> dict[str, Any]:
     call_latency = [c["latency_seconds"] for c in calls if c.get("latency_seconds") is not None]
     item_latency = [s["latency_seconds"] for s in attempted if s.get("latency_seconds") is not None]
     charged = sum((Decimal(s.get("charged_usd") or "0") for s in scored), Decimal(0))
+    estimates = [Decimal(c["estimated_cost_usd"]) for c in calls if c.get("estimated_cost_usd") is not None]
     correct_all = sum(outcome(s) == "correct" for s in kept)
     tokens_in = [c["usage"]["input_tokens"] for c in calls if c.get("usage")]
     tokens_out = [c["usage"]["output_tokens"] for c in calls if c.get("usage")]
@@ -161,7 +162,10 @@ def model_metrics(scored: list[dict[str, Any]]) -> dict[str, Any]:
             "per_correct_answer": None if not correct_all else str(charged / correct_all),
             "mean_input_tokens_per_call": None if not tokens_in else round(sum(tokens_in) / len(tokens_in), 1),
             "mean_output_tokens_per_call": None if not tokens_out else round(sum(tokens_out) / len(tokens_out), 1),
-            "source": "estimated (reported usage x published prices; not billing data)",
+            "reported_usage_estimate_total": str(sum(estimates, Decimal(0))) if estimates else None,
+            "calls_with_usage_estimate": len(estimates),
+            "calls_total": len(calls),
+            "source": "estimated conservative budget charges (includes retry allowance; not billing data)",
         },
     }
 
