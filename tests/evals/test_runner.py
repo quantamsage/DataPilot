@@ -155,7 +155,11 @@ def test_evals_never_reach_around_the_validator() -> None:
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.module and "query_executor" in node.module:
                 offenders.append(f"{path.name}: imports {node.module}")
-            if isinstance(node, ast.alias) and node.name in ("execute_read_only", "validate_query"):
+            if isinstance(node, ast.alias) and node.name == "execute_read_only":
+                offenders.append(f"{path.name}: imports {node.name}")
+            # The §7.3 re-check is the one sanctioned validator caller; test_recheck.py checks
+            # that it always passes the restrictions.
+            if isinstance(node, ast.alias) and node.name == "validate_query" and path.name != "recheck.py":
                 offenders.append(f"{path.name}: imports {node.name}")
             calls_pipeline = isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) == "run_analysis"
             if calls_pipeline and not any(k.arg == "restricted_columns" for k in node.keywords):
