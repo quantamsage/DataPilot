@@ -4,15 +4,15 @@ The automatic explanation checks (`evals/scoring/explanation.py`) are screening
 checks. This protocol measures how far they can be trusted, using a human reader.
 
 ## Sample
-- **Size:** 15 explanations in the pilot; 30 per model in the full run.
+- **Size:** 15 explanations in the pilot (five per model); 30 per model in the full run.
 - **Which:** answered items only (an explanation of a result), stratified across
-  categories in a fixed round-robin order with a recorded random seed.
+  categories within each model in a seeded round-robin order with a recorded random seed.
 - **Blinded:** the review file shows sample ids (`S01`, `S02`, ...), never model
   names or run ids. The key that maps samples to model and item is written to a
   separate file in the run's results folder. Don't open it until every label is done.
 
 ## How to label
-For each row of `review.csv`, read the question, the result preview and the
+For each row of `review.csv`, read the question, the stored result (all recorded rows, with truncation metadata) and the
 explanation, then fill:
 
 | Column | Allowed values |
@@ -45,3 +45,6 @@ reviewer and date is rejected.
 - One reviewer, so no inter-rater agreement can be reported.
 - The reviewer (Judy) also approved the benchmark, so she is not independent of it.
 - 15 or 30 explanations give wide confidence intervals; the report shows them.
+
+## Combined sampling
+Use `python -m evals.report RUN1 --additional-run RUN2 --additional-run RUN3 --review-sample 15 --seed 7`. Runs must share benchmark selection, mode, dataset and prompt fingerprints, and commit. The sample is stored under RUN1/manual-review; its private key includes source run IDs. Insufficient eligible rows for any model cause refusal rather than silent under-sampling. Keep the combined review separate from single-run performance metrics.

@@ -186,7 +186,11 @@ def build_report(run_dir: Path, labels: Path | None = None) -> dict[str, Any]:
     if labels is not None:
         key_path = labels.parent / "review-key.DO-NOT-OPEN-UNTIL-LABELLED.json"
         key = json.loads(key_path.read_text(encoding="utf-8"))["samples"]
+        if any(k.get("run_id") not in (None, report["manifest"]["run_id"]) for k in key):
+            raise ReviewError("combined review labels require separate agreement analysis")
         found, _unreviewed = load_labels(labels)
+        if set([lab.sample_id for lab in found] + _unreviewed) != {k["sample_id"] for k in key}:
+            raise ReviewError("review rows do not match the sample key")
         report["manual_review"] = agreement(found, key)
     return report
 
@@ -194,6 +198,8 @@ def build_report(run_dir: Path, labels: Path | None = None) -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m evals.report")
     parser.add_argument("run_dir", type=Path)
+    parser.add_argument("--additional-run", type=Path, action="append", default=[],
+                        help="additional run directory for combined blinded sampling; repeat as needed")
     parser.add_argument("--labels", type=Path, help="filled-in review.csv (optional)")
     parser.add_argument("--review-sample", type=int, metavar="N",
                         help="also draw a blinded sample of N explanations into <run>/manual-review/ (needs --seed)")
@@ -206,7 +212,24 @@ def main(argv: list[str] | None = None) -> int:
                 raise ReviewError("--review-sample needs a positive size and --seed")
             if (review_dir / "review.csv").exists():
                 raise ReviewError(f"{review_dir / 'review.csv'} already exists; it may hold labels, so it is not replaced")
+        if args.additional_run and args.review_sample is None:
+            raise ReviewError("--additional-run requires --review-sample")
         report = build_report(args.run_dir, args.labels)
+        if args.review_sample is not None:
+            reports = [report] + [build_report(path) for path in args.additional_run]
+            run_ids = [r["manifest"]["run_id"] for r in reports]
+            if len(set(run_ids)) != len(run_ids):
+                raise ReviewError("duplicate run id")
+            if args.additional_run:
+                def signature(r):
+                    m = r["manifest"]
+                    return (m["mode"], m["benchmark"], m["datasets"], m["prompt_sha256"], m["git"]["commit"])
+                if any(signature(r) != signature(report) for r in reports[1:]):
+                    raise ReviewError("incompatible run provenance for combined sampling")
+            pool = [{**s, "run_id": r["manifest"]["run_id"]} for r in reports for s in r["scored"]]
+            questions = {i.id: i.question for i in load_items()}
+            rows, key = draw_sample(pool, args.review_sample, args.seed, questions)
+            write_review_files(review_dir, rows, key, args.seed)
     except (ReplayError, ReviewError, OSError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
@@ -214,9 +237,6 @@ def main(argv: list[str] | None = None) -> int:
     (args.run_dir / "report.md").write_text(render_markdown(report), encoding="utf-8")
     print(f"wrote {args.run_dir / 'report.md'}")
     if args.review_sample is not None:
-        questions = {i.id: i.question for i in load_items()}
-        rows, key = draw_sample(report["scored"], args.review_sample, args.seed, questions)
-        write_review_files(review_dir, rows, key, args.seed)
         print(f"wrote {len(rows)} blinded samples to {review_dir / 'review.csv'} (labels left blank for a human)")
     return 0
 
