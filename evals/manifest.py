@@ -21,6 +21,7 @@ from app.config import Settings
 from app.services import analysis_pipeline
 from evals import benchmark, datasets
 from evals.pricing import Pricing
+from evals.recorder import EVALUATION_MAX_RETRIES
 
 REPO = Path(__file__).resolve().parents[1]
 # Settings copied into the manifest. Deliberately an allow-list: nothing secret is in it.
@@ -104,7 +105,7 @@ def build_manifest(
         "models": {
             model: {name: getattr(s, name) for name in RECORDED_SETTINGS} for model, s in settings_by_model.items()
         },
-        "sdk_max_retries": 2,
+        "sdk_max_retries": EVALUATION_MAX_RETRIES if mode == "live" else None,
         "environment": {
             "python": sys.version.split()[0],
             "implementation": platform.python_implementation(),

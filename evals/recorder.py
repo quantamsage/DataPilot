@@ -5,7 +5,7 @@ existing ``client=`` parameter. The provider builds its request exactly as in
 production; the recorder sees ``beta.messages.create(**request)``, reserves the
 worst-case cost with the budget guard, forwards the call to a real
 ``anthropic.Anthropic`` client built with the production timeout and
-``max_retries=2``, and records what happened:
+``max_retries=0``, and records what happened:
 
 requested and served model (a mismatch is flagged), usage including cache fields
 and per-attempt iterations, stop reason, latency, request id, the exception class
@@ -27,7 +27,7 @@ from app.config import Settings
 from evals.budget import Budget
 from evals.pricing import CostEstimate, Pricing, estimate_cost, reservation, retry_adjusted_cost
 
-PRODUCTION_MAX_RETRIES = 2  # app.services.ai_provider.AnthropicProvider uses the same
+EVALUATION_MAX_RETRIES = 0  # production retains its independent retry policy
 
 
 @dataclass
@@ -74,11 +74,11 @@ def _fallback_served(usage: Any) -> bool:
 
 
 def production_client(settings: Settings) -> anthropic.Anthropic:
-    """A client configured exactly as ``AnthropicProvider`` configures its own."""
+    """Evaluation client: production timeout, no automatic SDK retries."""
     return anthropic.Anthropic(
         api_key=settings.anthropic_api_key.get_secret_value(),
         timeout=settings.ai_timeout_seconds,
-        max_retries=PRODUCTION_MAX_RETRIES,
+        max_retries=EVALUATION_MAX_RETRIES,
     )
 
 
@@ -98,7 +98,7 @@ class _Beta:
 class RecordingClient:
     """Stands in for ``anthropic.Anthropic`` inside ``AnthropicProvider``."""
 
-    def __init__(self, inner: Any, budget: Budget, pricing: Pricing, retries: int = PRODUCTION_MAX_RETRIES) -> None:
+    def __init__(self, inner: Any, budget: Budget, pricing: Pricing, retries: int = EVALUATION_MAX_RETRIES) -> None:
         self._inner = inner
         self._budget = budget
         self._pricing = pricing
