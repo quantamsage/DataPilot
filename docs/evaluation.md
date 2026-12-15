@@ -270,7 +270,7 @@ A paid run needs:
 
 Before each API call, the recorder **reserves** the worst case: the input bound
 (UTF-8 bytes plus 8,000 tokens) at the highest input price, plus `max_tokens` at
-the highest output price, times 3 (the SDK may retry twice), plus a fallback leg
+the highest output price, for one SDK attempt (evaluation retries are disabled), plus a fallback leg
 if fallbacks were on. If the reservation could cross the cap, the call is not
 sent. Each reservation is written to an append-only ledger
 (`evals/results/budget-ledger.jsonl`) **before** the call, then settled with the
@@ -338,8 +338,9 @@ in the PR description.
 - 150 items, and 30 in the pilot, give wide intervals.
 - Costs are estimates, not billing data. The budget guard is not a billing
   guarantee.
-- SDK retries happen inside one `create` call, so a call that succeeded after a
-  retry looks like one clean call (latency includes the retries).
+- Evaluation SDK retries are disabled for cost accountability; production retains
+  two retries. Transient failures may therefore affect evaluation reliability.
+  SQL correction attempts are unchanged.
 - Attempt kinds are reconstructed after the run, not observed. Reliability was
   tested on a corpus, not on every possible message.
 - Over-restriction (the validator refusing a safe, correct query) is listed for

@@ -136,7 +136,7 @@ def test_runner_sends_exactly_what_ask_question_sends(tmp_path: Path) -> None:
         workspace.close()
 
 
-def test_recorder_client_is_configured_like_production(monkeypatch) -> None:
+def test_recorder_client_disables_only_evaluation_retries(monkeypatch) -> None:
     made: list[dict] = []
     monkeypatch.setattr(anthropic, "Anthropic", lambda **kw: made.append(kw) or object())
     settings = Settings(_env_file=None, anthropic_api_key=FAKE_KEY, ai_timeout_seconds=42.5)
@@ -144,7 +144,8 @@ def test_recorder_client_is_configured_like_production(monkeypatch) -> None:
 
     AnthropicProvider(settings)
     production_client(settings)
-    assert made[0] == made[1] == {"api_key": FAKE_KEY, "timeout": 42.5, "max_retries": 2}
+    assert made[0] == {"api_key": FAKE_KEY, "timeout": 42.5, "max_retries": 2}
+    assert made[1] == {**made[0], "max_retries": 0}
 
 
 def test_evals_never_reach_around_the_validator() -> None:
@@ -184,8 +185,7 @@ def test_live_run_records_every_call(tmp_path: Path, env_file: Path) -> None:
         assert not call["model_mismatch"] and call["request_id"] == "req_test"
         assert call["usage"]["input_tokens"] == 1000 and call["latency_seconds"] is not None
         assert Decimal(call["estimated_cost_usd"]) == Decimal(1000) * Decimal("0.10") / 10**6 + Decimal(200) * Decimal("0.50") / 10**6
-        held = Decimal(call["reserved_usd"])
-        assert Decimal(call["charged_usd"]) == Decimal(call["estimated_cost_usd"]) + held - held / 3
+        assert Decimal(call["charged_usd"]) == Decimal(call["estimated_cost_usd"])
         assert call["params"] == {"max_tokens": 16000, "effort": "low", "betas": [], "fallbacks": None}
     # The correction probe's seeded first reply is local: the API sees one SQL call for it.
     corr_sql = [c for c in results[2].calls if c["phase"] == "sql"]
@@ -331,6 +331,7 @@ def test_cli_dry_run_sends_nothing(tmp_path: Path, capsys) -> None:
     code = cli.main(["--dry-run", "--models", "claude-haiku-5-5", "claude-opus-5-5", "--limit", "5",
                      "--cap", "5", "--results-dir", str(tmp_path)], client_factory=_never)
     out = capsys.readouterr().out
+    assert "Evaluation SDK retries: 0" in out and "illustrative headroom" in out
     assert code == 0 and "ESTIMATES, not billing data" in out and "claude-opus-5-5" in out and "fits within" in out
 
 
@@ -408,6 +409,7 @@ def test_cli_live_end_to_end_with_mock_api(tmp_path: Path, capsys, monkeypatch, 
     assert len(results) == 1 and all(r["verdict"] in ("correct", "correct_refusal", "acceptable_refusal") for r in results)
     manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["mode"] == "live" and manifest["budget"]["approval"] == "TEST-1"
+    assert manifest["sdk_max_retries"] == 0
     assert Decimal(manifest["budget"]["charged_this_run_usd"]) > 0
     # The key appears nowhere: results, manifest, ledger.
     assert FAKE_KEY not in _files_text(tmp_path / "results") + (tmp_path / "ledger.jsonl").read_text(encoding="utf-8")

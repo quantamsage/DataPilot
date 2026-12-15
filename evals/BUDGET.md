@@ -27,8 +27,8 @@ execution. A claim consumes the entire scheduled allowance even if interrupted;
 no automatic retries or refunds. Smoke claims do not certify smoke success: the
 operator must inspect smoke results before proceeding. Keep both ledgers intact.
 
-SDK retries remain configured as in production. Successful responses report only
-observable usage; the budget retains the worst-case allowance for all configured
-SDK retries in addition to the response estimate, even if no retry occurred.
-This may exhaust the pilot cap early. Re-estimate feasibility before approval;
-do not increase the cap or change retry settings without explicit approval.
+Evaluation SDK retries are disabled (Batch 6D); production retains two retries.
+Successful priceable calls settle at estimated usage; failed or unpriceable calls
+retain the full reservation. SQL correction attempts remain unchanged.
+Re-estimate feasibility before approval; do not increase the cap or change retry
+settings without explicit approval.

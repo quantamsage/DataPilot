@@ -23,7 +23,7 @@ from typing import Any
 from app.services.ai_provider import AnthropicProvider
 from evals.benchmark import Item
 from evals.pricing import MILLION, Pricing, reservation
-from evals.recorder import PRODUCTION_MAX_RETRIES
+from evals.recorder import EVALUATION_MAX_RETRIES
 from evals.runner import SeededFirstReply, _ask
 from evals.workspace import Workspace, evaluation_settings
 
@@ -96,7 +96,7 @@ def estimate(items: list[Item], models: list[str], pricing: Pricing, root: Path,
         pricing.require(model)
         requests = first_requests(items, model, root / f"estimate-{model}")
         planning = sum((_planning(pricing, r) for r in requests), Decimal(0)) * repetitions
-        worst = max((reservation(pricing, r, PRODUCTION_MAX_RETRIES) for r in requests), default=Decimal(0))
+        worst = max((reservation(pricing, r, EVALUATION_MAX_RETRIES) for r in requests), default=Decimal(0))
         cent = Decimal("0.0001")
         out.append(ModelEstimate(model, len(items) * repetitions, planning.quantize(cent, ROUND_UP), worst.quantize(cent, ROUND_UP)))
     return out
@@ -113,10 +113,14 @@ def describe(estimates: list[ModelEstimate], cap: Decimal | None) -> str:
     for e in estimates:
         lines.append(f"{e.model:<22}{e.items:>7}{e.planning_usd:>14}{e.max_reservation_usd:>20}")
     total = sum((e.planning_usd for e in estimates), Decimal(0))
-    lines += ["", f"Planning total: ${total}"]
+    lines += ["", f"Planning total: ${total}",
+              f"Evaluation SDK retries: {EVALUATION_MAX_RETRIES}; planned guard charges equal estimated usage on successful, priceable calls."]
     if cap is not None:
         verdict = "fits within" if total <= cap else "EXCEEDS"
         lines.append(f"Cap: ${cap}. The planning total {verdict} the cap.")
+        peak = max((e.max_reservation_usd for e in estimates), default=Decimal(0))
+        lines.append(f"Planning total plus one captured maximum reservation: ${total + peak} (illustrative headroom, not a guarantee).")
+        lines.append("Failed or unpriceable calls retain the full reservation; later requests may be larger.")
         lines.append("The guard reserves the worst case before each call, so a run may stop with up to one "
                      "worst-case reservation of the cap unused.")
     return "\n".join(lines)
