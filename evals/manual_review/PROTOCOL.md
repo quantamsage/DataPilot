@@ -48,3 +48,9 @@ reviewer and date is rejected.
 
 ## Combined sampling
 Use `python -m evals.report RUN1 --additional-run RUN2 --additional-run RUN3 --review-sample 15 --seed 7`. Runs must share benchmark selection, mode, dataset and prompt fingerprints, and commit. The sample is stored under RUN1/manual-review; its private key includes source run IDs. Insufficient eligible rows for any model cause refusal rather than silent under-sampling. Keep the combined review separate from single-run performance metrics.
+
+After finishing labels, run `python -m evals.manual_review.combined RUN1/manual-review/review.csv`.
+This prints separate JSON summaries overall, by model and by source run. Missing CSV
+rows are rejected; blank labels are pending, not failures. Faithfulness and agreement
+rates use reviewed rows only. Wilson intervals are descriptive because sampling is
+stratified. The key is trusted local provenance, not cryptographic proof of identity.
