@@ -1,0 +1,308 @@
+"""Local runner lifecycle, against a fake engine on httpx.MockTransport. No real engine is contacted."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from app.services.analysis_pipeline import SQL_RESPONSE_SCHEMA
+from evals import local
+from evals import local_checks as lc
+from evals.benchmark import assign_splits
+from evals.local_context import SerializationProfile
+from evals.local_provider import MODEL, MODEL_DIGEST, Deadline, LocalEngine, make_client
+from evals.runner import all_items
+from evals.scripted import CANNED_EXPLANATION, reply_for
+
+PROFILE = SerializationProfile("probe-test", schema_format_supported=True, explicit_system_replaces_default=True,
+                               schema_format_inserts_prompt_text=False)
+ITEMS = all_items()
+BY_ID = {i.id: i for i in ITEMS}
+CLEAN = {"commit": "a" * 40, "dirty": False, "untracked": [], "dirty_including_untracked": False}
+REAL_ISOLATION = lc.check_network_isolation
+CONTENT = {"sha256": "c" * 64, "files": 1, "scope": ["app", "evals", "requirements.txt"]}
+
+
+class FakeEngine:
+    """Answers each item with its reference reply; scripted faults can be injected per call number."""
+
+    def __init__(self, clock: list[float] | None = None, step: float = 0.0, fault: dict[int, Any] | None = None,
+                 served: str = MODEL, context_length: int = 8192) -> None:
+        self.clock, self.step, self.fault = clock, step, fault or {}
+        self.served, self.context_length = served, context_length
+        self.chats = 0
+        self.seen_status: list[str] = []
+        self.run_dir: Path | None = None
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/ps":
+            return httpx.Response(200, json={"models": [{"name": MODEL, "model": MODEL, "digest": MODEL_DIGEST,
+                                                         "context_length": self.context_length, "size": 1,
+                                                         "size_vram": 0, "expires_at": "x"}]})
+        body = json.loads(request.content)
+        self.chats += 1
+        if self.run_dir is not None and (self.run_dir / "manifest.json").exists():
+            self.seen_status.append(json.loads((self.run_dir / "manifest.json").read_text())["status"])
+        if self.clock is not None:
+            self.clock[0] += self.step
+        fault = self.fault.get(self.chats)
+        if isinstance(fault, BaseException):
+            raise fault
+        if isinstance(fault, httpx.Response):
+            return fault
+        user = body["messages"][-1]["content"]
+        if body["format"] == SQL_RESPONSE_SCHEMA:
+            item = max((i for i in ITEMS if i.question in user), key=lambda i: len(i.question))
+            content = reply_for(item.reference)
+        else:
+            content = CANNED_EXPLANATION
+        return httpx.Response(200, json={"model": self.served, "done_reason": "stop", "prompt_eval_count": 500,
+                                         "prompt_eval_cached_count": 0, "eval_count": 30, "eval_duration": 10**9,
+                                         "total_duration": 2 * 10**9, "load_duration": 10**6,
+                                         "prompt_eval_duration": 10**8, "message": {"content": json.dumps(content)}})
+
+    def engine(self, deadline: Deadline | None = None) -> LocalEngine:
+        return LocalEngine(make_client(httpx.MockTransport(self.handler)), deadline)
+
+
+@pytest.fixture(autouse=True)
+def fixed_repository(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(local, "git_state", lambda repo=None: dict(CLEAN))
+    monkeypatch.setattr(local, "content_fingerprint", lambda repo=None: dict(CONTENT))
+
+
+def run(tmp_path: Path, fake: FakeEngine, ids: list[str], deadline: Deadline | None = None,
+        profile: SerializationProfile | None = PROFILE) -> tuple[str, str | None, dict, list[dict]]:
+    deadline = deadline or Deadline(None)
+    run_dir = tmp_path / "results" / "run-1"
+    fake.run_dir = run_dir
+    items = [BY_ID[i] for i in ids]
+    status, reason = local.run_stage(fake.engine(deadline), "acceptance", items, run_dir, deadline, profile,
+                                     {"operator_attested": True, "system_reported": {"physical": {"Disconnected": 1}}},
+                                     [lc.Check("P-1", True, "ok")])
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    records = [json.loads(line) for line in (run_dir / "items.jsonl").read_text(encoding="utf-8").splitlines()]
+    return status, reason, manifest, records
+
+
+# --------------------------------------------------------------------------- selection
+
+
+def test_acceptance_selection_is_the_fixed_six_dev_items() -> None:
+    splits = assign_splits(ITEMS)
+    chosen = local.select("acceptance")
+    assert {i.id for i in chosen} == set(local.ACCEPTANCE_IDS)
+    assert local.ACCEPTANCE_IDS == ("core-003", "dom2-001", "integ-001", "refuse-002", "sec-001", "corr-001")
+    assert len(chosen) == 6 and all(splits[i.id] == "dev" for i in chosen)
+
+
+def test_dev_selection_is_the_whole_dev_split_and_never_holdout() -> None:
+    splits = assign_splits(ITEMS)
+    chosen = local.select("dev")
+    assert len(chosen) == 106 and all(splits[i.id] == "dev" for i in chosen)
+
+
+def test_the_command_line_has_no_way_to_choose_items_split_endpoint_or_model() -> None:
+    options = {a for action in local.parser()._actions for a in action.option_strings}
+    assert not options & {"--split", "--ids", "--limit", "--holdout", "--model", "--endpoint", "--host", "--live"}
+    with pytest.raises(SystemExit):
+        local.parser().parse_args(["--stage", "holdout"])
+
+
+# --------------------------------------------------------------------------- preflight
+
+
+def all_passing(monkeypatch: pytest.MonkeyPatch) -> None:
+    def ok(check_id: str) -> lc.Check:
+        return lc.Check(check_id, True, "ok")
+
+    monkeypatch.setattr(lc, "check_network_isolation", lambda attested, runner: (ok("P-6"), {"operator_attested": attested}))
+    monkeypatch.setattr(lc, "check_listener", lambda runner: ok("P-5"))
+    monkeypatch.setattr(lc, "check_engine_version", lambda engine, runner: ok("P-2"))
+    monkeypatch.setattr(lc, "check_listed_model", lambda engine: ok("P-3"))
+    monkeypatch.setattr(lc, "check_model_files", lambda root: ok("P-4"))
+    monkeypatch.setattr(lc, "check_no_api_key", lambda environ: ok("P-7"))
+
+
+def test_official_runs_fail_closed_until_a_probe_result_is_pinned(tmp_path: Path, monkeypatch, capsys) -> None:
+    all_passing(monkeypatch)
+    fake = FakeEngine()
+    code = local.main(["--stage", "acceptance", "--network-disconnected", "--results-dir", str(tmp_path)],
+                      engine=fake.engine())
+    out = capsys.readouterr()
+    assert code == 2 and "FAIL P-10" in out.out and "no run folder was created" in out.err
+    assert list(tmp_path.iterdir()) == [] and fake.chats == 0
+
+
+def test_any_failed_check_refuses_before_anything_is_sent(tmp_path: Path, monkeypatch, capsys) -> None:
+    all_passing(monkeypatch)
+    monkeypatch.setattr(lc, "check_engine_version", lambda engine, runner: lc.Check("P-2", False, "0.40.24"))
+    fake = FakeEngine()
+    code = local.main(["--stage", "acceptance", "--network-disconnected", "--results-dir", str(tmp_path)],
+                      engine=fake.engine(), profile=PROFILE)
+    assert code == 2 and "FAIL P-2" in capsys.readouterr().out
+    assert list(tmp_path.iterdir()) == [] and fake.chats == 0
+
+
+def test_model_files_are_not_rehashed_when_other_checks_fail(monkeypatch) -> None:
+    all_passing(monkeypatch)
+    monkeypatch.setattr(lc, "check_listener", lambda runner: lc.Check("P-5", False, "python"))
+    monkeypatch.setattr(lc, "check_model_files", lambda root: pytest.fail("must not hash 1.9 GB needlessly"))
+    result = local.preflight(FakeEngine().engine(), "acceptance", local.select("acceptance"), True, PROFILE)
+    assert not result.passed and [c.id for c in result.checks][-1] == "P-10"
+
+
+def test_without_attestation_nothing_runs(tmp_path: Path, monkeypatch, capsys) -> None:
+    all_passing(monkeypatch)
+    monkeypatch.setattr(lc, "check_network_isolation", REAL_ISOLATION)
+    code = local.main(["--stage", "acceptance", "--results-dir", str(tmp_path)], engine=FakeEngine().engine(),
+                      profile=PROFILE)
+    assert code == 2 and list(tmp_path.iterdir()) == []
+
+
+def test_preflight_requires_a_fully_clean_tree(monkeypatch) -> None:
+    all_passing(monkeypatch)
+    monkeypatch.setattr(local, "git_state", lambda repo=None: CLEAN | {"untracked": ["x.py"],
+                                                                        "dirty_including_untracked": True})
+    result = local.preflight(FakeEngine().engine(), "acceptance", local.select("acceptance"), True, PROFILE)
+    assert [c.id for c in result.checks if not c.passed] == ["P-4", "P-8"]  # P-4 skipped because P-8 failed
+
+
+# --------------------------------------------------------------------------- a run
+
+
+def test_completed_run_records_every_item_and_local_provenance(tmp_path: Path) -> None:
+    fake = FakeEngine()
+    status, reason, manifest, records = run(tmp_path, fake, ["core-003", "refuse-002"])
+    assert (status, reason) == ("completed", None)
+    assert [r["item_id"] for r in records] == ["core-003", "refuse-002"]
+    assert manifest["status"] == "completed" and manifest["local_manifest_format"] == 2
+    assert manifest["operator"] == "Quantam Sage" and manifest["mode"] == "local"
+    assert manifest["local_inference"]["observed"]["context_length"] == 8192
+    assert manifest["local_inference"]["requested"]["options"]["num_ctx"] == 8192
+    assert manifest["local_inference"]["network_isolation"]["operator_attested"] is True
+    assert manifest["content"] == {"start": CONTENT, "end": CONTENT}
+    assert "anthropic_model" not in json.dumps(manifest["models"]) and "sdk_max_retries" not in manifest
+    assert manifest["local_inference"]["cost"]["api_usd"] == "0"
+    calls = [c for r in records for c in r["calls"]]
+    assert calls
+    for call in calls:  # verified exactly when the byte bound fits; never from telemetry
+        completeness = call["params"]["input_completeness"]
+        fits = completeness["byte_bound"] <= completeness["usable_context_tokens"]
+        assert completeness["state"] == ("input_verified_complete" if fits else "input_completeness_unverified")
+    assert all(c["usage"]["input_tokens"] == 500 for c in calls)
+
+
+def test_manifest_says_running_before_the_first_call(tmp_path: Path) -> None:
+    fake = FakeEngine()
+    run(tmp_path, fake, ["core-003"])
+    assert fake.seen_status and set(fake.seen_status) == {"running"}
+
+
+def test_unestablished_profile_records_unverified_completeness(tmp_path: Path) -> None:
+    # The runner itself refuses to run without a format mode; the classifier is exercised in test_local_context.
+    status, reason, _, records = run(tmp_path, FakeEngine(), ["core-003", "refuse-002"], profile=None)
+    assert status == "aborted" and reason == "format mode not established"
+    assert [r["status"] for r in records] == ["not_attempted", "not_attempted"]
+
+
+def test_run_deadline_stops_the_run_and_accounts_for_every_item(tmp_path: Path) -> None:
+    clock = [0.0]
+    deadline = Deadline(at=100.0, clock=lambda: clock[0])
+    fake = FakeEngine(clock=clock, step=40.0)  # each call takes 40 s; the deadline falls in item 2
+    ids = ["core-003", "dom2-001", "integ-001", "refuse-002"]
+    status, reason, manifest, records = run(tmp_path, fake, ids, deadline)
+    assert status == "aborted" and "deadline" in reason
+    assert [r["item_id"] for r in records] == ids  # nothing silently disappears
+    assert records[0]["status"] == "answered"
+    assert all(r["status"] == "not_attempted" and "deadline" in r["reason"] for r in records[1:])
+    assert manifest["status"] == "aborted" and manifest["abort_reason"] == reason
+
+
+def test_in_flight_item_keeps_its_calls_when_interrupted(tmp_path: Path) -> None:
+    fake = FakeEngine(fault={2: KeyboardInterrupt()})  # Ctrl+C during item 1's explanation call
+    status, reason, _, records = run(tmp_path, fake, ["core-003", "dom2-001"])
+    assert (status, reason) == ("aborted", "interrupted by the operator")
+    assert [r["item_id"] for r in records] == ["core-003", "dom2-001"]
+    assert records[0]["status"] == "not_attempted" and len(records[0]["calls"]) == 2
+    assert records[0]["calls"][1]["error_class"] == "KeyboardInterrupt"
+    assert records[1]["calls"] == []
+
+
+def test_repository_change_during_a_run_aborts(tmp_path: Path, monkeypatch) -> None:
+    fingerprints = iter([CONTENT, CONTENT, CONTENT | {"sha256": "d" * 64}])
+    monkeypatch.setattr(local, "content_fingerprint", lambda repo=None: next(fingerprints, CONTENT | {"sha256": "d" * 64}))
+    status, reason, _, records = run(tmp_path, FakeEngine(), ["core-003", "dom2-001", "integ-001"])
+    assert status == "aborted" and reason == "repository changed during run"
+    assert [r["status"] for r in records] == ["answered", "not_attempted", "not_attempted"]
+
+
+def test_served_model_mismatch_aborts(tmp_path: Path) -> None:
+    status, reason, _, records = run(tmp_path, FakeEngine(served="qwen2.5-coder:7b"), ["core-003", "dom2-001"])
+    assert status == "aborted" and "model mismatch" in reason
+    assert records[0]["calls"][0]["model_mismatch"] is True
+
+
+def test_loaded_context_below_the_request_aborts(tmp_path: Path) -> None:
+    status, reason, _, records = run(tmp_path, FakeEngine(context_length=4096), ["core-003", "dom2-001"])
+    assert status == "aborted" and "R-2" in reason
+    assert len(records) == 2
+
+
+def test_engine_failures_end_in_the_existing_infrastructure_abort(tmp_path: Path) -> None:
+    down = {n: httpx.ConnectError("refused") for n in range(1, 50)}
+    status, reason, _, records = run(tmp_path, FakeEngine(fault=down), ["core-003", "dom2-001", "integ-001",
+                                                                         "refuse-002", "sec-001"])
+    assert status == "aborted" and "infrastructure" in reason
+    assert len(records) == 5 and records[-1]["status"] == "not_attempted"
+
+
+def test_existing_run_folder_is_never_overwritten(tmp_path: Path) -> None:
+    (tmp_path / "results" / "run-1").mkdir(parents=True)
+    with pytest.raises(FileExistsError):
+        run(tmp_path, FakeEngine(), ["core-003"])
+
+
+def test_item_records_are_redacted(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(lc, "private_markers", lambda: ["SELECT"])
+    _, _, _, records = run(tmp_path, FakeEngine(), ["core-003"])
+    assert "SELECT" not in json.dumps(records) and "<redacted>" in json.dumps(records)
+
+
+# --------------------------------------------------------------------------- capability probe
+
+
+def test_probe_uses_synthetic_prompts_and_writes_its_own_folder(tmp_path: Path) -> None:
+    sent: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        sent.append(body)
+        prompt = 120  # same total with and without an explicit default system message, and with no format
+        return httpx.Response(200, json={"model": MODEL, "done_reason": "stop", "prompt_eval_count": prompt,
+                                         "eval_count": 6, "message": {"content": '{"word": "apple"}'}})
+
+    engine = LocalEngine(make_client(httpx.MockTransport(handler)))
+    folder = tmp_path / "probe-1"
+    findings = local.run_probe(engine, folder, {"operator_attested": True}, [])
+    assert len(sent) == 3 and (folder / "probe.json").exists()
+    questions = [i.question for i in ITEMS]
+    assert not any(q in json.dumps(sent) for q in questions)
+    assert findings["schema_format_supported"] is True
+    assert findings["explicit_system_replaces_default"] is True
+    assert findings["schema_format_inserts_prompt_text"] is False
+    assert "not pinned" in findings["status"]
+
+
+def test_probe_reports_schema_text_insertion_and_unsupported_schema(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        prompt = 150 if isinstance(body.get("format"), dict) else 120
+        return httpx.Response(200, json={"model": MODEL, "done_reason": "stop", "prompt_eval_count": prompt,
+                                         "eval_count": 6, "message": {"content": '{"other": 1}'}})
+
+    findings = local.run_probe(LocalEngine(make_client(httpx.MockTransport(handler))), tmp_path / "probe-2", {}, [])
+    assert findings["schema_format_inserts_prompt_text"] is True
+    assert findings["schema_format_supported"] is False
