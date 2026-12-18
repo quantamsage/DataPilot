@@ -21,6 +21,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from evals import local_report
 from evals.benchmark import load_items
 from evals.manual_review import (
     ReviewError,
@@ -90,6 +91,9 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- Prices verified on: {pricing.get('verified_on', 'not applicable')}",
         "",
     ]
+    local = bool(manifest.get("local_manifest_format"))
+    if local:
+        lines += local_report.render_local(report)
     notes = report.get("provenance_notes") or []
     recheck = report.get("recheck", {})
     lines += ["## Provenance checks", ""]
@@ -176,6 +180,9 @@ def render_markdown(report: dict[str, Any]) -> str:
               "- Budget charges include conservative retry allowances and unknown-cost reservations. Reported usage estimates cover only calls with available estimates. Neither is actual provider billing.",
               "- SDK retries happen inside one call, so a retried-then-successful call looks like one clean call.",
               "- Attempt kinds are reconstructed offline (design §7.3), not observed during the run.", ""]
+    if local:
+        lines[-1:-1] = local_report.LOCAL_LIMITATIONS
+        return local_report.relabel("\n".join(lines))
     return "\n".join(lines)
 
 
@@ -223,7 +230,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.additional_run:
                 def signature(r):
                     m = r["manifest"]
-                    return (m["mode"], m["benchmark"], m["datasets"], m["prompt_sha256"], m["git"]["commit"])
+                    return (m["mode"], m["benchmark"], m["datasets"], m["prompt_sha256"], m["git"]["commit"],
+                            m.get("local_manifest_format"))
                 if any(signature(r) != signature(report) for r in reports[1:]):
                     raise ReviewError("incompatible run provenance for combined sampling")
             pool = [{**s, "run_id": r["manifest"]["run_id"]} for r in reports for s in r["scored"]]
