@@ -306,3 +306,23 @@ def test_probe_reports_schema_text_insertion_and_unsupported_schema(tmp_path: Pa
     findings = local.run_probe(LocalEngine(make_client(httpx.MockTransport(handler))), tmp_path / "probe-2", {}, [])
     assert findings["schema_format_inserts_prompt_text"] is True
     assert findings["schema_format_supported"] is False
+
+
+def test_start_and_finish_are_recorded_separately_with_monotonic_elapsed(tmp_path: Path, monkeypatch) -> None:
+    stamps = iter(["2026-12-19T10:00:00+00:00", "2026-12-19T10:07:30+00:00"])
+    monkeypatch.setattr(local, "utc_now", lambda: next(stamps))
+    _, _, manifest, records = run(tmp_path, FakeEngine(), ["core-003", "refuse-002"])
+    assert manifest["started_at_utc"] == "2026-12-19T10:00:00+00:00"
+    assert manifest["finished_at_utc"] == "2026-12-19T10:07:30+00:00"
+    assert manifest["local_inference"]["network_isolation"]["attested_at_utc"] == manifest["started_at_utc"]
+    call_time = sum(c["latency_seconds"] for r in records for c in r["calls"])
+    assert manifest["elapsed_seconds"] > 0 and manifest["elapsed_seconds"] >= call_time
+
+
+def test_local_manifest_carries_no_anthropic_only_settings(tmp_path: Path) -> None:
+    _, _, manifest, _ = run(tmp_path, FakeEngine(), ["core-003"])
+    settings = json.dumps(manifest["models"]) + json.dumps(manifest["local_inference"])
+    for name in ("anthropic_model", "ai_effort", "ai_max_tokens", "ai_timeout_seconds"):
+        assert name not in settings
+    assert "sdk_max_retries" not in manifest and manifest["pricing"] is None and manifest["budget"] is None
+    assert set(manifest["models"]["qwen2.5-coder:3b"]) == set(local.PIPELINE_SETTINGS)
