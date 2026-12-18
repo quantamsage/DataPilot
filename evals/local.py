@@ -357,6 +357,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--stage", required=True, choices=["probe", "acceptance", "dev"])
     p.add_argument("--network-disconnected", action="store_true",
                    help="operator attestation: this machine's network is disconnected (mandatory, L1-U5)")
+    p.add_argument("--review-preregistration", type=Path, metavar="FILE",
+                   help="dev stage: the pre-registered manual-review sample (python -m evals.local_review)")
     p.add_argument("--results-dir", type=Path, default=RESULTS_DIR, help=argparse.SUPPRESS)
     return p
 
@@ -374,6 +376,18 @@ def main(argv: list[str] | None = None, *, engine: LocalEngine | None = None,
          models_root: Path | None = None, repo: Path = REPO, clock: Callable[[], float] = time.monotonic) -> int:
     args = parser().parse_args(argv)
     items = select(args.stage)
+    extra: dict[str, Any] = {}
+    if args.stage == "dev":
+        from evals.local_review import PreregistrationError, verify_preregistration
+
+        if args.review_preregistration is None:
+            print("refused: the dev stage needs --review-preregistration (L1 §G.4)", file=sys.stderr)
+            return 2
+        try:
+            extra["review_preregistration"] = verify_preregistration(args.review_preregistration)
+        except PreregistrationError as exc:
+            print(f"refused: {exc}", file=sys.stderr)
+            return 2
     deadline = Deadline.after(DEADLINE_MINUTES[args.stage] * 60, clock)
     engine = engine or LocalEngine(make_client(), deadline)
     engine.deadline = deadline
@@ -389,7 +403,7 @@ def main(argv: list[str] | None = None, *, engine: LocalEngine | None = None,
         print(json.dumps(findings, indent=2))
         return 0
     status, reason = run_stage(engine, args.stage, items, args.results_dir / run_id, deadline, profile,
-                               check.isolation, check.checks, repo)
+                               check.isolation, check.checks, repo, extra)
     print(f"{args.stage} run {run_id}: {status}{'' if reason is None else ' (' + reason + ')'}")
     return 0 if status == "completed" else 1
 
