@@ -404,6 +404,11 @@ python -m evals.run --offline --limit 10      # harness self-test, no key, no co
 python -m evals.report evals/results/<run id> # report with denominators and intervals
 ```
 
+A local-model mode (`python -m evals.local`, Ollama on the loopback address only)
+is implemented and tested against a fake engine. It refuses to run until an
+approved capability probe has been pinned, and no local results are reported
+here. See [Local-model evaluation](docs/evaluation.md#local-model-evaluation-ollama).
+
 ## Known limitations
 
 - **AI answers depend on the model.** DataPilot guarantees that only safe, read-only

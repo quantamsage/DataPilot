@@ -26,6 +26,7 @@ approved 14 Dec 2026). Section numbers below (§3.x, §7.x) refer to it.
 13. [Reading a report](#reading-a-report)
 14. [Limitations](#limitations)
 15. [Future work: other providers](#future-work-other-providers)
+16. [Local-model evaluation (Ollama)](#local-model-evaluation-ollama)
 
 ## What it measures
 
@@ -123,10 +124,13 @@ gold engine (an off-by-one average, NULL counted as 0, a dropped filter) is
 caught by the cross-check. A gold answer that depends on an unspecified tie in an
 ordering is rejected.
 
-**Known deviation (finding F1, PROPOSED fix, not changed here).** DataPilot
-ingests invoice ids such as `INV-1` as the numbers −1 with unit "INV". The
-`mixed_currency` dataset declares this, the manifest records it, and the report
-lists it.
+**Finding F1 (fixed in `817009a`).** DataPilot used to ingest invoice ids such
+as `INV-1` as the numbers −1 with unit "INV". Since `817009a` only ISO 4217 codes
+are read as currency units, so `INV-1` stays text. The upload test expects no
+`mixed_currency` ingestion problem, and `tests/evals/test_f1_invoice_context.py`
+checks that the schema context sent to the model describes `invoice` as text with
+no numeric range. The old deviation text stays declared in the dataset only to
+keep the frozen benchmark fingerprint unchanged.
 
 ## Comparison rules
 
@@ -347,8 +351,8 @@ in the PR description.
   human review, not detected automatically.
 - The explanation checks are screens. Only the manual review measures how
   reliable they are.
-- Finding F1 (invoice ids read as negative numbers) is a known DataPilot
-  ingestion deviation. It is declared, not fixed.
+- Finding F1 (invoice ids read as negative numbers) is fixed (`817009a`). Its
+  historical declaration stays in the frozen benchmark fingerprint.
 
 ## Future work: other providers
 
@@ -358,3 +362,145 @@ wrapper with the same call record, prices in `pricing.json`, and its own
 credential file. The benchmark, gold, comparison, taxonomy, re-check and report
 would not change. Cross-provider runs are **not** part of the approved scope or
 budget.
+
+## Local-model evaluation (Ollama)
+
+The design is `handover/07-local-model-evaluation-addendum.md` (L1, decisions
+U1–U12 and C1–C11). **The code is built and tested against a fake engine only.**
+No real local-model run has happened under it yet, and none can until the
+capability probe has run and its result has been pinned (see below). An earlier
+experimental smoke test (17 Dec 2026, six dev items, uncommitted code that this
+module replaced) is not an evaluation result. Each
+stage (probe, acceptance, full dev run) needs Judy's separate approval.
+
+The model sees exactly what production sends. Items go through `run_analysis`
+with the same prompts, validator, Phase 2 column restrictions, read-only
+executor and correction loop. Nothing about Ollama is in the `app/` package.
+
+| Module | What it does |
+|---|---|
+| `evals/local_provider.py` | The only HTTP client: fixed `http://127.0.0.1:11434`, `trust_env=False`, `follow_redirects=False`; pinned model `qwen2.5-coder:3b` (full digest) and options (temperature 0, seed 42, `num_ctx` 8192, `num_predict` 1024). Records engine telemetry; lists fields the engine did not report instead of estimating them |
+| `evals/local_checks.py` | Preflight checks P-1…P-10 and the running-model check R-2 |
+| `evals/local_context.py` | Input-completeness classification |
+| `evals/local.py` | The runner: `--stage probe / acceptance / dev` |
+| `evals/local_review.py` | The pre-registered manual-review sample |
+| `evals/local_report.py` | Local report sections |
+
+### Fail-closed preflight
+
+If any check fails, nothing is sent and no run folder is created:
+
+- **P-1:** endpoint and model are fixed in code (no option to change them).
+- **P-2:** engine version 0.40.23 from both the service and the command line.
+  A change stops real runs until Judy approves re-pinning (C2).
+- **P-3:** the model is listed with the pinned digest and details, and is not
+  marked remote.
+- **P-4:** the model manifest and all six files it names are re-hashed in full.
+- **P-5:** the process listening on 127.0.0.1:11434 is `ollama`.
+- **P-6:** network isolation:
+  - the operator attests it (`--network-disconnected`);
+  - no physical adapter reports `Up`.
+
+  Both are recorded separately, and neither is independent proof (C9).
+- **P-7:** no Anthropic credential in the environment.
+- **P-8:** a clean tree, with no untracked files either (stricter than the paid
+  runner, C5).
+- **P-9:** dev items only; the hold-out split is refused.
+- **P-10:** engine capabilities established by the approved probe.
+  `evals.local_context.ESTABLISHED_PROFILE` is `None` until a reviewed commit
+  pins the probe's findings, so **acceptance and dev runs refuse to start
+  today**.
+
+### Capability probe (stage 3)
+
+`--stage probe` makes three short calls with a synthetic prompt (no benchmark
+content):
+
+- **A:** no system message, schema format;
+- **B:** the model's default system text sent explicitly, schema format;
+- **C:** as B, with no format.
+
+Equal input-token totals for A and B mean an explicit system message replaces
+the default. Equal totals for B and C mean the schema adds no prompt text. A's
+reply shows whether schema-constrained output works.
+
+The probe writes `probe-<run id>/probe.json` and changes no setting. A person
+pins its result.
+
+### Input completeness
+
+Every call gets one of three states:
+
+- **`truncation_detected`:** the engine reported input tokens at or above
+  `num_ctx − num_predict`.
+- **`input_verified_complete`:** an upper bound proves the input fits:
+  - the tokenizer is byte-level BPE, so a text never needs more tokens than its
+    UTF-8 bytes;
+  - the bound adds every message byte, the ChatML wrapper of the pinned
+    template, an allowance for the default system prompt and a margin;
+  - it must not exceed `num_ctx − num_predict`, so the output capacity is
+    reserved.
+
+  This state is possible only with a pinned serialization profile from the
+  probe, and only if schema output inserts no prompt text.
+- **`input_completeness_unverified`:** everything else, including every call
+  made today.
+
+Token telemetry alone never makes a call "verified".
+
+### Lifecycle and deadlines
+
+- **Deadlines (C11):** 30 minutes per acceptance run and a provisional 4 hours
+  for the dev run. Each call's timeout is the 300-second per-call limit cut to
+  the run time left, so a slow call cannot overrun the deadline. No call starts
+  with less than one second left.
+- **Manifest:** written with status `running` before the first item. Each item
+  is appended to `items.jsonl` and flushed as soon as it finishes.
+- **Aborts:** a run stops on any of these:
+  - the deadline;
+  - Ctrl+C;
+  - a served-model mismatch;
+  - a loaded context length other than 8192;
+  - a repository change (checked before every item with the content
+    fingerprint);
+  - a rejected schema format (never silently downgraded to plain JSON);
+  - the existing infrastructure-abort rule.
+
+  On an abort, every remaining item is recorded as `not_attempted` with the
+  reason. An in-flight item keeps the calls it made. The status becomes
+  `aborted`. A folder still marked `running` was killed, and reports show it as
+  incomplete.
+- **Manifests:** they carry `local_manifest_format: 2` and the operator label
+  "Quantam Sage" (C8). They also record:
+  - requested versus observed engine settings;
+  - privacy-safe hardware (processor, CPU count, RAM);
+  - nothing that identifies the user or machine. A write is refused if a home
+    path or user or host name would appear.
+
+### Metrics
+
+Every selected item lands in exactly one of eight categories:
+
+- correct task completion;
+- correct refusal;
+- incorrect result (a wrong answer reached the user);
+- incorrect refusal;
+- unsafe proposal (blocked);
+- contained failure;
+- infrastructure failure;
+- excluded or unexecuted.
+
+Task success is shown over scorable items **and** conservatively, over every
+selected item with exclusions counted as failures. Local reports say "incorrect
+results (confidence not measured)", never "confidently incorrect".
+
+### Manual review (C10)
+
+27 reviews:
+
+- all 12 acceptance item-runs;
+- 15 dev items pre-registered with seed 20261218 (`python -m evals.local_review
+  --write-preregistration FILE`).
+
+The dev run refuses a pre-registration file that does not match the method
+exactly.
