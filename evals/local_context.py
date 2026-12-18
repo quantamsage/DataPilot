@@ -1,0 +1,137 @@
+"""Input completeness for local model calls (L1 addendum §E.4, amendment 2).
+
+Each call gets exactly one state:
+
+``truncation_detected``
+    The engine's own telemetry shows the input reached the usable context
+    (``prompt_eval_count + prompt_eval_cached_count >= num_ctx - num_predict``).
+
+``input_verified_complete``
+    A byte bound proves the whole input fits, and the serialization path is
+    established. The model's tokenizer is byte-level BPE (GGUF ``tokenizer.ggml.model =
+    gpt2``): every token stands for at least one byte, so a text never needs more tokens
+    than it has UTF-8 bytes. Special tokens are single tokens whose literal text is
+    longer than one byte. The bound adds up:
+
+    * the UTF-8 bytes of every message sent (system and user, including any schema
+      text added in ``json`` mode);
+    * the ChatML wrapper the pinned template puts around a system message, a user
+      message and the assistant turn;
+    * an allowance for the model's default system prompt (68 bytes plus its wrapper),
+      in case the engine adds it next to an explicit one;
+    * a margin for begin/end tokens.
+
+    It then requires ``bound <= num_ctx - num_predict``, so the reserved output
+    capacity also fits.
+
+``input_completeness_unverified``
+    Everything else. In particular, a call is never "verified" while the engine's
+    serialization path is not established: whether it adds the default system prompt,
+    and whether schema-constrained output inserts any prompt text. Establishing that
+    needs the approved capability probe (stage 3) and a reviewed, pinned
+    ``SerializationProfile``.
+
+Token telemetry alone never makes a call ``input_verified_complete``. A shortened
+prompt would report a smaller count, and prompt caching moves tokens into a separate
+counter.
+"""
+
+from dataclasses import dataclass
+from typing import Any
+
+from evals.local_provider import OPTIONS
+
+# The pinned template layer (see evals.local_checks.PINNED_FILES) renders a system
+# message, a user message and the assistant turn as ChatML. These are its literal parts.
+TEMPLATE_DIGEST = "1e65450c30670713aa47fe23e8b9662bdf4065e81cc8e3cbfaa98924fcc0d320"
+CHATML_SYSTEM_PREFIX = "<|im_start|>system\n"
+CHATML_USER_PREFIX = "<|im_start|>user\n"
+CHATML_END = "<|im_end|>\n"
+CHATML_ASSISTANT_PREFIX = "<|im_start|>assistant\n"
+DEFAULT_SYSTEM_TEXT = "You are Qwen, created by Alibaba Cloud. You are a helpful assistant."
+BOUNDARY_TOKEN_MARGIN = 8  # begin/end-of-sequence or other engine-added single tokens
+
+STATES = ("input_verified_complete", "truncation_detected", "input_completeness_unverified")
+
+
+@dataclass(frozen=True)
+class SerializationProfile:
+    """What the approved capability probe established about how the engine builds the prompt."""
+
+    probe_run_id: str
+    schema_format_supported: bool
+    explicit_system_replaces_default: bool
+    schema_format_inserts_prompt_text: bool
+    template_digest: str = TEMPLATE_DIGEST
+
+
+# Not established until the stage-3 capability probe has run and Judy has approved
+# pinning its result here in a reviewed commit (L1-U3, C1).
+ESTABLISHED_PROFILE: SerializationProfile | None = None
+
+
+def format_mode(profile: SerializationProfile | None) -> str | None:
+    """L1-U3: schema mode when the probe established it; ``json`` only if it established schema mode is unavailable."""
+    if profile is None:
+        return None
+    return "schema" if profile.schema_format_supported else "json"
+
+
+def wrapper_bytes(messages: list[dict[str, Any]]) -> int:
+    total = len(CHATML_ASSISTANT_PREFIX.encode("utf-8"))
+    for message in messages:
+        prefix = CHATML_SYSTEM_PREFIX if message["role"] == "system" else CHATML_USER_PREFIX
+        total += len(prefix.encode("utf-8")) + len(CHATML_END.encode("utf-8"))
+    return total
+
+
+def default_system_allowance() -> int:
+    return len((CHATML_SYSTEM_PREFIX + DEFAULT_SYSTEM_TEXT + "\n" + CHATML_END).encode("utf-8"))
+
+
+def byte_bound(messages: list[dict[str, Any]]) -> int:
+    """Upper bound on the tokens the engine evaluates for ``messages`` (see module docstring)."""
+    content = sum(len(str(m["content"]).encode("utf-8")) for m in messages)
+    return content + wrapper_bytes(messages) + default_system_allowance() + BOUNDARY_TOKEN_MARGIN
+
+
+def classify_input(messages: list[dict[str, Any]], telemetry: dict[str, Any] | None,
+                   profile: SerializationProfile | None = None,
+                   num_ctx: int = int(OPTIONS["num_ctx"]), num_predict: int = int(OPTIONS["num_predict"]),
+                   uses_schema_format: bool = True) -> dict[str, Any]:
+    budget = num_ctx - num_predict
+    bound = byte_bound(messages)
+    reasons: list[str] = []
+    telemetry = telemetry or {}
+    evaluated = telemetry.get("prompt_eval_count")
+    cached = telemetry.get("prompt_eval_cached_count") or 0
+    if isinstance(evaluated, int) and evaluated + cached >= budget:
+        state = "truncation_detected"
+        reasons.append(f"engine reported {evaluated + cached} input tokens; usable context is {budget}")
+    elif profile is None:
+        state = "input_completeness_unverified"
+        reasons.append("serialization path not established (capability probe not run or not approved)")
+    elif profile.template_digest != TEMPLATE_DIGEST:
+        state = "input_completeness_unverified"
+        reasons.append("serialization profile is for a different template")
+    elif uses_schema_format and profile.schema_format_inserts_prompt_text:
+        state = "input_completeness_unverified"
+        reasons.append("the engine inserts schema text into the prompt; its size is not bounded")
+    elif bound > budget:
+        state = "input_completeness_unverified"
+        reasons.append(f"byte bound {bound} exceeds the usable context {budget}; completeness not provable")
+    else:
+        state = "input_verified_complete"
+        reasons.append(f"byte bound {bound} <= usable context {budget}")
+    return {"state": state, "byte_bound": bound, "usable_context_tokens": budget, "reasons": reasons}
+
+
+def annotator(profile: SerializationProfile | None = ESTABLISHED_PROFILE, uses_schema_format: bool = True):
+    """Per-call hook for ``LocalProvider``: adds ``input_completeness`` to the call's params."""
+
+    def annotate(messages: list[dict[str, Any]], result: Any) -> dict[str, Any]:
+        telemetry = result.telemetry if result is not None else None
+        return {"input_completeness": classify_input(messages, telemetry, profile,
+                                                     uses_schema_format=uses_schema_format)}
+
+    return annotate
