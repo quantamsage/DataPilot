@@ -139,3 +139,12 @@ def test_paid_run_git_gate_is_unchanged_by_untracked_files(tmp_path: Path, capsy
     out = capsys.readouterr()
     assert "clean, committed working tree" not in out.err
     assert code == 1 and "nothing was sent" in out.out
+
+
+def test_run_outputs_are_excluded_even_if_not_git_ignored(repo: Path) -> None:
+    (repo / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")  # results and tmp not ignored
+    base = content_fingerprint(repo)
+    for folder in ("results/r", "tmp/r"):
+        (repo / "evals" / folder).mkdir(parents=True)
+        (repo / "evals" / folder / "items.jsonl").write_text("{}\n", encoding="utf-8")
+    assert content_fingerprint(repo) == base
