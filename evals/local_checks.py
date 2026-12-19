@@ -263,12 +263,19 @@ def check_capabilities(profile: dict[str, Any] | None, format_mode: str | None) 
 # --------------------------------------------------------------------------- runtime
 
 
-def check_running_model(engine: LocalEngine) -> dict[str, Any]:
-    """R-2: the loaded model has the pinned digest and the requested context size; returns observed values."""
+def check_running_model(engine: LocalEngine, seen: dict[str, Any] | None = None) -> dict[str, Any]:
+    """R-2: the loaded model has the pinned digest and the requested context size; returns observed values.
+
+    ``seen``, if given, receives the loaded models' names and digests before they are judged, so a
+    caller can record the observed identity even when the check fails.
+    """
     try:
         models = engine.running().get("models")
     except Exception as exc:
         raise LocalAbort(f"R-2: the running-model list could not be read ({type(exc).__name__})") from exc
+    if seen is not None:
+        seen["loaded"] = [{"name": m.get("name"), "model": m.get("model"), "digest": m.get("digest")}
+                          for m in models or [] if isinstance(m, dict)]
     entries = [m for m in models or [] if isinstance(m, dict) and (m.get("name") == MODEL or m.get("model") == MODEL)]
     if len(entries) != 1:
         raise LocalAbort(f"R-2: expected {MODEL} loaded once, found {len(entries)}")

@@ -28,6 +28,11 @@ What every run guarantees:
 The capability probe makes three short calls with synthetic prompts (no benchmark
 content) and writes them to their own ``probe-…`` folder. It does not change any
 setting: its result is pinned in ``evals.local_context`` only in a reviewed commit.
+
+* **The probe stops at the first problem.** Another model answering, the loaded model's
+  name or digest differing, any HTTP error or redirect, a timeout, the deadline, Ctrl+C
+  or any other exception ends it with status ``aborted``. Its record is written before
+  the first call and after every call, so the evidence up to that point survives.
 """
 
 import argparse
@@ -41,7 +46,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app.services.ai_provider import AIProviderError, AIResponseError, parse_json_object
 from evals import local_checks as checks
 from evals.benchmark import Item
 from evals.local_context import (
@@ -49,6 +53,7 @@ from evals.local_context import (
     SerializationProfile,
     annotator,
     format_mode,
+    probe_findings,
 )
 from evals.local_provider import (
     CALL_TIMEOUT_SECONDS,
@@ -257,6 +262,16 @@ class LocalRun:
         return ("aborted", reason) if reason is not None else ("completed", None)
 
 
+def finish(record: dict[str, Any], status: str, reason: str | None, started: float, repo: Path,
+           start_content: dict[str, Any] | None) -> None:
+    """Close a run's or a probe's record: final status, finish time, elapsed time and end-of-run provenance."""
+    record.update({
+        "status": status, "abort_reason": reason, "finished_at_utc": utc_now(),
+        "elapsed_seconds": round(time.monotonic() - started, 3),
+        "git_end": git_state(repo), "content": {"start": start_content, "end": content_fingerprint(repo)},
+    })
+
+
 def run_stage(engine: LocalEngine, stage: str, items: list[Item], run_dir: Path, deadline: Deadline,
               profile: SerializationProfile | None, isolation: dict[str, Any], preflight_checks: list[checks.Check],
               repo: Path = REPO, extra: dict[str, Any] | None = None) -> tuple[str, str | None]:
@@ -279,11 +294,7 @@ def run_stage(engine: LocalEngine, stage: str, items: list[Item], run_dir: Path,
             os.fsync(handle.fileno())
 
     status, reason = run.execute(write)
-    manifest.update({
-        "status": status, "abort_reason": reason, "finished_at_utc": utc_now(),
-        "elapsed_seconds": round(time.monotonic() - started, 3),
-        "git_end": git_state(repo), "content": {"start": run.start_content, "end": content_fingerprint(repo)},
-    })
+    finish(manifest, status, reason, started, repo, run.start_content)
     manifest["local_inference"]["observed"] = run.observed
     write_json(run_dir / "manifest.json", manifest)
     return status, reason
@@ -292,61 +303,81 @@ def run_stage(engine: LocalEngine, stage: str, items: list[Item], run_dir: Path,
 # --------------------------------------------------------------------------- capability probe
 
 
-def _total_input(result: Any) -> int | None:
-    tel = result.telemetry if result is not None else {}
-    if not isinstance(tel.get("prompt_eval_count"), int):
-        return None
-    return tel["prompt_eval_count"] + (tel.get("prompt_eval_cached_count") or 0)
-
-
-def run_probe(engine: LocalEngine, run_dir: Path, isolation: dict[str, Any],
-              preflight_checks: list[checks.Check], repo: Path = REPO) -> dict[str, Any]:
-    """C.6: three short calls with synthetic prompts. Establishes nothing by itself; a human pins the result."""
-    run_dir.mkdir(parents=True, exist_ok=False)
-    bodies = {
+def probe_bodies() -> dict[str, dict[str, Any]]:
+    return {
         "A_no_system_schema": request_body("", PROBE_USER, PROBE_SCHEMA, "schema"),
         "B_default_system_schema": request_body(PROBE_SYSTEM, PROBE_USER, PROBE_SCHEMA, "schema"),
         "C_default_system_no_format": request_body(PROBE_SYSTEM, PROBE_USER, None, "schema"),
     }
-    calls: dict[str, Any] = {}
-    results: dict[str, Any] = {}
-    for name, body in bodies.items():
-        start = time.monotonic()
-        try:
-            result = engine.chat(body)
-            results[name] = result
-            calls[name] = {"request": body, "served_model": result.served_model, "done_reason": result.done_reason,
-                           "content": result.content, "telemetry": result.telemetry,
-                           "telemetry_unavailable": result.unavailable}
-        except (AIProviderError, AIResponseError, LocalAbort) as exc:
-            results[name] = None
-            calls[name] = {"request": body, "error": f"{type(exc).__name__}: {exc}"}
-        calls[name]["latency_seconds"] = round(time.monotonic() - start, 3)
-    a, b, c = (_total_input(results[n]) for n in bodies)
-    supported = False
-    if results["A_no_system_schema"] is not None:
-        try:
-            parsed = parse_json_object(results["A_no_system_schema"].content)
-            supported = set(parsed) == {"word"} and isinstance(parsed["word"], str)
-        except AIResponseError:
-            supported = False
-    findings = {
-        "schema_format_supported": supported,
-        "explicit_system_replaces_default": None if a is None or b is None else a == b,
-        "schema_format_inserts_prompt_text": None if b is None or c is None else b != c,
-        "input_token_totals": {"A": a, "B": b, "C": c},
-        "method": ("A has no system message, so the engine adds the default; B sends the default text explicitly; "
-                   "equal totals mean an explicit system message replaces the default. B and C differ only in the "
-                   "schema format; equal totals mean the schema adds no prompt text."),
-        "status": "FINDINGS ONLY: not pinned. Pinning needs a reviewed commit with Judy's approval.",
+
+
+def run_probe(engine: LocalEngine, run_dir: Path, isolation: dict[str, Any],
+              preflight_checks: list[checks.Check], repo: Path = REPO) -> tuple[str, str | None, dict[str, Any]]:
+    """C.6: three short calls with synthetic prompts. Establishes nothing by itself; a human pins the result.
+
+    Returns (status, abort reason, findings). Fails closed: the first problem ends the probe
+    (V-1, V-2), and the record keeps everything observed up to that point.
+    """
+    run_dir.mkdir(parents=True, exist_ok=False)
+    started_wall, started = utc_now(), time.monotonic()
+    start_content = content_fingerprint(repo)
+    observed: dict[str, Any] = {"engine_version": None, "served_models": {}, "loaded": None}
+    record: dict[str, Any] = {
+        "run_id": run_dir.name, "mode": "local:probe", "status": "running", "abort_reason": None,
+        "started_at_utc": started_wall, "finished_at_utc": None, "elapsed_seconds": None,
+        "operator": OPERATOR_LABEL, "git": git_state(repo), "git_end": None,
+        "content": {"start": start_content, "end": None},
+        "checks": [x.to_json() for x in preflight_checks], "network_isolation": isolation,
+        "identity": {"requested": {"engine_version": ENGINE_VERSION, "model": MODEL, "model_digest": MODEL_DIGEST},
+                     "observed": observed},
+        "engine_pinned_version": ENGINE_VERSION, "model": MODEL, "calls": {}, "findings": None,
+        "note": "Synthetic prompts only; no benchmark content. Not an evaluation result.",
     }
-    record = {"run_id": run_dir.name, "mode": "local:probe", "started_at_utc": utc_now(), "operator": OPERATOR_LABEL,
-              "git": git_state(repo), "content": content_fingerprint(repo), "checks": [x.to_json() for x in preflight_checks],
-              "network_isolation": isolation, "engine_pinned_version": ENGINE_VERSION, "model": MODEL,
-              "calls": calls, "findings": findings,
-              "note": "Synthetic prompts only; no benchmark content. Not an evaluation result."}
-    write_json(run_dir / "probe.json", record)
-    return findings
+    path = run_dir / "probe.json"
+    write_json(path, record)
+    reason: str | None = None
+    call: dict[str, Any] | None = None
+    try:
+        observed["engine_version"] = engine.version().get("version")
+        if observed["engine_version"] != ENGINE_VERSION:
+            raise LocalAbort(f"engine version {observed['engine_version']!r} differs from the pinned {ENGINE_VERSION}")
+        for name, body in probe_bodies().items():
+            call = {"request": body, "state": "sent"}
+            record["calls"][name] = call
+            write_json(path, record)
+            start = time.monotonic()
+            try:
+                result = engine.chat(body)
+            finally:
+                call["latency_seconds"] = round(time.monotonic() - start, 3)
+            # The raw answer and telemetry are kept: they are what stage 3B reads (V-4).
+            call.update({"state": "answered", "served_model": result.served_model, "done_reason": result.done_reason,
+                         "content": result.content, "telemetry": result.telemetry,
+                         "telemetry_unavailable": result.unavailable})
+            observed["served_models"][name] = result.served_model
+            if result.served_model != MODEL:  # R-1
+                raise LocalAbort(f"model mismatch: requested {MODEL}, engine answered as {result.served_model!r}")
+            seen: dict[str, Any] = {}
+            try:
+                call["loaded_model"] = checks.check_running_model(engine, seen)  # R-2: name, full digest, context
+            finally:
+                observed["loaded"] = seen.get("loaded")
+            write_json(path, record)
+            call = None
+    except LocalAbort as exc:
+        reason = exc.reason
+    except KeyboardInterrupt:
+        reason = "interrupted by the operator"
+    except Exception as exc:  # noqa: BLE001 - any failure ends the probe; the record says which
+        reason = f"{type(exc).__name__}: {exc}"
+    if reason is not None:
+        reason = redact(reason)
+        if call is not None and call.get("state") == "sent":
+            call.update({"state": "failed", "error": reason})
+    record["findings"] = probe_findings(record["calls"])
+    finish(record, "aborted" if reason is not None else "completed", reason, started, repo, start_content)
+    write_json(path, record)
+    return record["status"], reason, record["findings"]
 
 
 # --------------------------------------------------------------------------- command line
@@ -399,9 +430,11 @@ def main(argv: list[str] | None = None, *, engine: LocalEngine | None = None,
         return 2
     run_id = new_run_id()
     if args.stage == "probe":
-        findings = run_probe(engine, args.results_dir / f"probe-{run_id}", check.isolation, check.checks, repo)
+        status, reason, findings = run_probe(engine, args.results_dir / f"probe-{run_id}", check.isolation,
+                                             check.checks, repo)
         print(json.dumps(findings, indent=2))
-        return 0
+        print(f"probe {run_id}: {status}{'' if reason is None else ' (' + reason + ')'}")
+        return 0 if status == "completed" else 1
     status, reason = run_stage(engine, args.stage, items, args.results_dir / run_id, deadline, profile,
                                check.isolation, check.checks, repo, extra)
     print(f"{args.stage} run {run_id}: {status}{'' if reason is None else ' (' + reason + ')'}")

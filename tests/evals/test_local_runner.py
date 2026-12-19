@@ -29,18 +29,23 @@ class FakeEngine:
     """Answers each item with its reference reply; scripted faults can be injected per call number."""
 
     def __init__(self, clock: list[float] | None = None, step: float = 0.0, fault: dict[int, Any] | None = None,
-                 served: str = MODEL, context_length: int = 8192) -> None:
+                 served: str = MODEL, context_length: int = 8192, ps: dict[str, Any] | None = None,
+                 ps_fault: dict[int, httpx.Response] | None = None) -> None:
         self.clock, self.step, self.fault = clock, step, fault or {}
         self.served, self.context_length = served, context_length
+        self.ps = ps or {"size": 1, "size_vram": 0, "expires_at": "x"}
+        self.ps_fault, self.ps_calls = ps_fault or {}, 0
         self.chats = 0
         self.seen_status: list[str] = []
         self.run_dir: Path | None = None
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/ps":
+            self.ps_calls += 1
+            if self.ps_calls in self.ps_fault:
+                return self.ps_fault[self.ps_calls]
             return httpx.Response(200, json={"models": [{"name": MODEL, "model": MODEL, "digest": MODEL_DIGEST,
-                                                         "context_length": self.context_length, "size": 1,
-                                                         "size_vram": 0, "expires_at": "x"}]})
+                                                         "context_length": self.context_length, **self.ps}]})
         body = json.loads(request.content)
         self.chats += 1
         if self.run_dir is not None and (self.run_dir / "manifest.json").exists():
@@ -274,6 +279,21 @@ def test_item_records_are_redacted(tmp_path: Path, monkeypatch) -> None:
 # --------------------------------------------------------------------------- capability probe
 
 
+def probe_engine(chat, ps: dict | httpx.Response | None = None, version: str = "0.40.23") -> LocalEngine:
+    """A fake engine for the probe: /api/version, /api/ps (the pinned model by default) and ``chat``."""
+    loaded = {"models": [{"name": MODEL, "model": MODEL, "digest": MODEL_DIGEST, "context_length": 8192}]}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/version":
+            return httpx.Response(200, json={"version": version})
+        if request.url.path == "/api/ps":
+            reply = loaded if ps is None else ps
+            return reply if isinstance(reply, httpx.Response) else httpx.Response(200, json=reply)
+        return chat(request)
+
+    return LocalEngine(make_client(httpx.MockTransport(handler)))
+
+
 def test_probe_uses_synthetic_prompts_and_writes_its_own_folder(tmp_path: Path) -> None:
     sent: list[dict] = []
 
@@ -284,9 +304,10 @@ def test_probe_uses_synthetic_prompts_and_writes_its_own_folder(tmp_path: Path) 
         return httpx.Response(200, json={"model": MODEL, "done_reason": "stop", "prompt_eval_count": prompt,
                                          "eval_count": 6, "message": {"content": '{"word": "apple"}'}})
 
-    engine = LocalEngine(make_client(httpx.MockTransport(handler)))
+    engine = probe_engine(handler)
     folder = tmp_path / "probe-1"
-    findings = local.run_probe(engine, folder, {"operator_attested": True}, [])
+    status, reason, findings = local.run_probe(engine, folder, {"operator_attested": True}, [])
+    assert (status, reason) == ("completed", None)
     assert len(sent) == 3 and (folder / "probe.json").exists()
     questions = [i.question for i in ITEMS]
     assert not any(q in json.dumps(sent) for q in questions)
@@ -303,9 +324,156 @@ def test_probe_reports_schema_text_insertion_and_unsupported_schema(tmp_path: Pa
         return httpx.Response(200, json={"model": MODEL, "done_reason": "stop", "prompt_eval_count": prompt,
                                          "eval_count": 6, "message": {"content": '{"other": 1}'}})
 
-    findings = local.run_probe(LocalEngine(make_client(httpx.MockTransport(handler))), tmp_path / "probe-2", {}, [])
+    _, _, findings = local.run_probe(probe_engine(handler), tmp_path / "probe-2", {}, [])
     assert findings["schema_format_inserts_prompt_text"] is True
     assert findings["schema_format_supported"] is False
+
+
+def answer(model: str = MODEL, content: str = '{"word": "apple"}', prompt: int = 120):
+    def chat(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"model": model, "done_reason": "stop", "prompt_eval_count": prompt,
+                                         "prompt_eval_cached_count": 0, "eval_count": 6,
+                                         "message": {"content": content}})
+
+    return chat
+
+
+def probe_record(folder: Path) -> dict:
+    return json.loads((folder / "probe.json").read_text(encoding="utf-8"))
+
+
+def test_probe_aborts_when_another_model_answers(tmp_path: Path) -> None:
+    folder = tmp_path / "probe-v1a"
+    status, reason, _ = local.run_probe(probe_engine(answer(model="qwen2.5-coder:7b")), folder, {}, [])
+    record = probe_record(folder)
+    assert status == "aborted" and "model mismatch" in reason
+    assert list(record["calls"]) == ["A_no_system_schema"]  # B and C were never sent
+    assert record["identity"]["requested"]["model"] == MODEL
+    assert record["identity"]["observed"]["served_models"] == {"A_no_system_schema": "qwen2.5-coder:7b"}
+
+
+@pytest.mark.parametrize("entry", [
+    {"name": MODEL, "model": MODEL, "digest": "0" * 64, "context_length": 8192},               # other weights
+    {"name": "qwen2.5-coder:7b", "model": "qwen2.5-coder:7b", "digest": MODEL_DIGEST, "context_length": 8192},
+])
+def test_probe_aborts_when_the_loaded_model_differs(tmp_path: Path, entry: dict) -> None:
+    folder = tmp_path / "probe-v1b"
+    status, reason, _ = local.run_probe(probe_engine(answer(), ps={"models": [entry]}), folder, {}, [])
+    record = probe_record(folder)
+    assert status == "aborted" and "R-2" in reason and list(record["calls"]) == ["A_no_system_schema"]
+    loaded = record["identity"]["observed"]["loaded"]  # recorded even though the check failed
+    assert loaded == [{"name": entry["name"], "model": entry["model"], "digest": entry["digest"]}]
+
+
+def test_probe_records_the_observed_identity_when_it_matches(tmp_path: Path) -> None:
+    folder = tmp_path / "probe-v1c"
+    assert local.run_probe(probe_engine(answer()), folder, {}, [])[0] == "completed"
+    observed = probe_record(folder)["identity"]["observed"]
+    assert observed["engine_version"] == "0.40.23"
+    assert set(observed["served_models"].values()) == {MODEL} and len(observed["served_models"]) == 3
+    assert observed["loaded"] == [{"name": MODEL, "model": MODEL, "digest": MODEL_DIGEST}]
+
+
+def test_probe_aborts_before_any_call_when_the_engine_version_differs(tmp_path: Path) -> None:
+    sent: list[int] = []
+    status, reason, _ = local.run_probe(probe_engine(lambda r: sent.append(1) or answer()(r), version="0.40.24"),
+                                        tmp_path / "probe-v1d", {}, [])
+    assert status == "aborted" and "0.40.24" in reason and sent == []
+
+
+@pytest.mark.parametrize("reply", [
+    httpx.Response(500, json={"error": "boom"}),
+    httpx.Response(302, headers={"location": "http://example.invalid/"}),
+    httpx.Response(400, json={"error": "invalid format schema"}),
+    httpx.Response(404, json={"error": "model not found"}),
+])
+def test_probe_stops_at_the_first_non_2xx_response(tmp_path: Path, reply: httpx.Response) -> None:
+    sent: list[int] = []
+
+    def chat(request: httpx.Request) -> httpx.Response:
+        sent.append(1)
+        return reply
+
+    folder = tmp_path / "probe-v2a"
+    status, reason, _ = local.run_probe(probe_engine(chat), folder, {}, [])
+    record = probe_record(folder)
+    assert status == "aborted" and reason and len(sent) == 1
+    assert record["status"] == "aborted" and record["abort_reason"] == reason
+    assert record["calls"]["A_no_system_schema"]["state"] == "failed"
+    assert list(record["calls"]) == ["A_no_system_schema"]
+
+
+def test_probe_timeout_is_recorded_and_ends_the_sequence(tmp_path: Path) -> None:
+    sent: list[int] = []
+
+    def chat(request: httpx.Request) -> httpx.Response:
+        sent.append(1)
+        raise httpx.ReadTimeout("slow", request=request)
+
+    folder = tmp_path / "probe-v2b"
+    status, reason, _ = local.run_probe(probe_engine(chat), folder, {}, [])
+    call = probe_record(folder)["calls"]["A_no_system_schema"]
+    assert status == "aborted" and "did not respond in time" in reason and len(sent) == 1
+    assert call["state"] == "failed" and "did not respond in time" in call["error"]
+    assert "latency_seconds" in call
+
+
+def test_probe_record_is_written_before_and_after_every_call(tmp_path: Path) -> None:
+    folder = tmp_path / "probe-v2c"
+    seen: list[tuple[str, dict]] = []
+
+    def chat(request: httpx.Request) -> httpx.Response:
+        record = probe_record(folder)
+        seen.append((record["status"], {k: v["state"] for k, v in record["calls"].items()}))
+        return answer()(request)
+
+    local.run_probe(probe_engine(chat), folder, {}, [])
+    assert seen == [
+        ("running", {"A_no_system_schema": "sent"}),
+        ("running", {"A_no_system_schema": "answered", "B_default_system_schema": "sent"}),
+        ("running", {"A_no_system_schema": "answered", "B_default_system_schema": "answered",
+                     "C_default_system_no_format": "sent"}),
+    ]
+    final = probe_record(folder)
+    assert final["status"] == "completed" and final["finished_at_utc"] and final["elapsed_seconds"] is not None
+
+
+@pytest.mark.parametrize("failure", [KeyboardInterrupt(), RuntimeError("unexpected")])
+def test_probe_keeps_partial_evidence_on_interrupt_or_any_exception(tmp_path: Path, failure: BaseException) -> None:
+    calls = {"n": 0}
+
+    def chat(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise failure
+        return answer()(request)
+
+    folder = tmp_path / "probe-v2d"
+    status, reason, findings = local.run_probe(probe_engine(chat), folder, {}, [])
+    record = probe_record(folder)
+    assert status == record["status"] == "aborted" and reason == record["abort_reason"]
+    assert record["calls"]["A_no_system_schema"]["state"] == "answered"
+    assert record["calls"]["B_default_system_schema"]["state"] == "failed"
+    assert "C_default_system_no_format" not in record["calls"]
+    assert findings["explicit_system_replaces_default"] is None  # B never answered: not established
+
+
+def test_probe_keeps_the_raw_answers_and_telemetry_needed_for_review(tmp_path: Path) -> None:
+    # V-4: stage 3B decides from the raw per-call input totals, not from the summary flags alone.
+    def chat(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        prompt = 90 if not any(m["role"] == "system" for m in body["messages"]) else 120
+        return answer(prompt=prompt)(request)
+
+    folder = tmp_path / "probe-v4"
+    _, _, findings = local.run_probe(probe_engine(chat), folder, {}, [])
+    calls = probe_record(folder)["calls"]
+    for name in ("A_no_system_schema", "B_default_system_schema", "C_default_system_no_format"):
+        assert calls[name]["content"] == '{"word": "apple"}' and calls[name]["done_reason"] == "stop"
+        assert {"prompt_eval_count", "prompt_eval_cached_count", "eval_count"} <= set(calls[name]["telemetry"])
+        assert calls[name]["request"]["messages"]
+    assert findings["input_token_totals"] == {"A": 90, "B": 120, "C": 120}
+    assert findings["explicit_system_replaces_default"] is False  # A below B: needs the raw totals to interpret
 
 
 def test_start_and_finish_are_recorded_separately_with_monotonic_elapsed(tmp_path: Path, monkeypatch) -> None:

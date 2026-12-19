@@ -39,6 +39,7 @@ counter.
 from dataclasses import dataclass
 from typing import Any
 
+from app.services.ai_provider import AIResponseError, parse_json_object
 from evals.local_provider import OPTIONS
 
 # The pinned template layer (see evals.local_checks.PINNED_FILES) renders a system
@@ -75,6 +76,42 @@ def format_mode(profile: SerializationProfile | None) -> str | None:
     if profile is None:
         return None
     return "schema" if profile.schema_format_supported else "json"
+
+
+def _input_total(call: dict[str, Any] | None) -> int | None:
+    telemetry = (call or {}).get("telemetry") or {}
+    evaluated, cached = telemetry.get("prompt_eval_count"), telemetry.get("prompt_eval_cached_count") or 0
+    if not isinstance(evaluated, int) or isinstance(evaluated, bool) or not isinstance(cached, int):
+        return None
+    return evaluated + cached
+
+
+def probe_findings(calls: dict[str, Any]) -> dict[str, Any]:
+    """What the three probe calls show, computed from their raw records (the probe and P-10 both use this).
+
+    A finding is ``None`` when its calls did not both answer with telemetry: not established.
+    """
+    a_call = calls.get("A_no_system_schema")
+    a, b, c = (_input_total(calls.get(n)) for n in
+               ("A_no_system_schema", "B_default_system_schema", "C_default_system_no_format"))
+    supported: bool | None = None
+    if isinstance(a_call, dict) and isinstance(a_call.get("content"), str):
+        try:
+            parsed = parse_json_object(a_call["content"])
+            supported = set(parsed) == {"word"} and isinstance(parsed["word"], str)
+        except AIResponseError:
+            supported = False
+    return {
+        "schema_format_supported": supported,
+        "explicit_system_replaces_default": None if a is None or b is None else a == b,
+        "schema_format_inserts_prompt_text": None if b is None or c is None else b != c,
+        "input_token_totals": {"A": a, "B": b, "C": c},
+        "method": ("A has no system message, so the engine adds the default; B sends the default text explicitly; "
+                   "equal totals mean an explicit system message replaces the default. B and C differ only in the "
+                   "schema format; equal totals mean the schema adds no prompt text. A total for A below B's may "
+                   "instead mean the engine adds no default at all: read the raw per-call telemetry."),
+        "status": "FINDINGS ONLY: not pinned. Pinning needs a reviewed commit with Judy's approval.",
+    }
 
 
 def wrapper_bytes(messages: list[dict[str, Any]]) -> int:
