@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from evals.benchmark import Item, assign_splits, load_items
+from evals.local_context import TEMPLATE_DIGEST, SerializationProfile, probe_findings
 from evals.local_provider import (
     ENGINE_VERSION,
     MODEL,
@@ -51,6 +52,11 @@ PINNED_FILES: dict[str, tuple[str, int]] = {
 }
 PINNED_DETAILS = {"format": "gguf", "family": "qwen2", "parameter_size": "3.1B", "quantization_level": "Q4_K_M"}
 LISTENER_PROCESS = "ollama"
+# P-10 evidence: a reviewed probe record is committed here when its profile is pinned (stage 3B).
+CAPABILITY_EVIDENCE_DIR = Path("evals/capability")
+PROBE_ID = re.compile(r"probe-[A-Za-z0-9-]{1,64}")
+PROBE_CHECK_IDS = tuple(f"P-{n}" for n in range(1, 9))  # the probe's reduced preflight
+PROBE_CALL_NAMES = ("A_no_system_schema", "B_default_system_schema", "C_default_system_no_format")
 HASH_CHUNK = 1 << 20
 
 LISTENER_SCRIPT = (
@@ -252,12 +258,68 @@ def check_dev_only(items: list[Item], all_items: list[Item] | None = None) -> Ch
     return Check("P-9", True, f"{len(items)} dev item(s); hold-out refused")
 
 
-def check_capabilities(profile: dict[str, Any] | None, format_mode: str | None) -> Check:
-    """P-10: the format mode was established by an approved capability probe (L1-U3)."""
-    if profile is None or format_mode is None:
+def evidence_path(repo: Path, probe_run_id: str) -> Path | None:
+    """Where a pinned profile's probe record is committed; ``None`` for an id that is not a plain probe id."""
+    if not PROBE_ID.fullmatch(probe_run_id):
+        return None
+    return repo / CAPABILITY_EVIDENCE_DIR / f"{probe_run_id}.json"
+
+
+def capability_problems(profile: SerializationProfile, repo: Path) -> list[str]:
+    """Every way the pinned profile disagrees with its recorded probe evidence (empty: consistent)."""
+    pinned = {"engine_version": ENGINE_VERSION, "model": MODEL, "model_digest": MODEL_DIGEST,
+              "template_digest": TEMPLATE_DIGEST}
+    problems = [f"the profile's {name} is {getattr(profile, name)!r}, not the pinned {value!r}"
+                for name, value in pinned.items() if getattr(profile, name) != value]
+    if not profile.evidence_sha256:
+        return [*problems, "the profile names no evidence hash"]
+    path = evidence_path(repo, profile.probe_run_id)
+    if path is None:
+        return [*problems, f"the probe id {profile.probe_run_id!r} is not a plain probe id"]
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return [*problems, f"the probe evidence {CAPABILITY_EVIDENCE_DIR.as_posix()}/{path.name} is missing"]
+    if hashlib.sha256(raw).hexdigest() != profile.evidence_sha256:
+        return [*problems, "the probe evidence does not match the hash pinned in the profile"]
+    try:
+        record = json.loads(raw.decode("utf-8"))
+        identity = record["identity"]["observed"]
+        expected = {"mode": "local:probe", "run_id": profile.probe_run_id, "status": "completed"}
+        problems += [f"the evidence {k} is {record.get(k)!r}, expected {v!r}" for k, v in expected.items()
+                     if record.get(k) != v]
+        passed = {c["id"] for c in record["checks"] if c["passed"] is True}
+        if not passed >= set(PROBE_CHECK_IDS) or any(c["passed"] is not True for c in record["checks"]):
+            problems.append("the evidence does not show every probe preflight check passing")
+        if identity["engine_version"] != profile.engine_version:
+            problems.append(f"the evidence engine version {identity['engine_version']!r} differs from the profile")
+        served = identity["served_models"]
+        if set(served) != set(PROBE_CALL_NAMES) or any(m != profile.model for m in served.values()):
+            problems.append("the evidence does not show the profile's model answering every probe call")
+        loaded = identity["loaded"]
+        if (not isinstance(loaded, list) or len(loaded) != 1 or loaded[0].get("name") != profile.model
+                or str(loaded[0].get("digest", "")).removeprefix("sha256:") != profile.model_digest):
+            problems.append("the evidence does not show the profile's model and digest loaded")
+        established = probe_findings(record["calls"])  # recomputed from the raw calls, not the recorded flags
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return [*problems, "the probe evidence is malformed"]
+    for name in ("schema_format_supported", "explicit_system_replaces_default", "schema_format_inserts_prompt_text"):
+        if established[name] is None or established[name] != getattr(profile, name):
+            problems.append(f"the profile says {name}={getattr(profile, name)!r}, the evidence shows {established[name]!r}")
+    return problems
+
+
+def check_capabilities(profile: SerializationProfile | None, repo: Path) -> Check:
+    """P-10: the pinned capability profile exists and agrees with its recorded probe evidence (L1-U3, V-3)."""
+    if profile is None:
         return Check("P-10", False, "engine capabilities are not established: the approved capability probe "
                                     "(stage 3) must run and its result be pinned first")
-    return Check("P-10", True, f"format mode {format_mode!r} from probe {profile.get('probe_run_id')}")
+    problems = capability_problems(profile, repo)
+    if problems:
+        return Check("P-10", False, "the pinned capability profile is not supported by its evidence: "
+                                    + "; ".join(problems))
+    mode = "schema" if profile.schema_format_supported else "json"
+    return Check("P-10", True, f"format mode {mode!r} from probe {profile.probe_run_id}, evidence hash verified")
 
 
 # --------------------------------------------------------------------------- runtime

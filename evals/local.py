@@ -27,12 +27,15 @@ What every run guarantees:
 
 The capability probe makes three short calls with synthetic prompts (no benchmark
 content) and writes them to their own ``probe-…`` folder. It does not change any
-setting: its result is pinned in ``evals.local_context`` only in a reviewed commit.
+setting: its result is pinned in ``evals.local_context`` only in a reviewed commit,
+together with the probe record itself, which P-10 then checks (V-3).
 
 * **The probe stops at the first problem.** Another model answering, the loaded model's
   name or digest differing, any HTTP error or redirect, a timeout, the deadline, Ctrl+C
   or any other exception ends it with status ``aborted``. Its record is written before
   the first call and after every call, so the evidence up to that point survives.
+* **The probe's reduced preflight (P-1…P-8) cannot start an official run.**
+  ``run_stage`` refuses unless P-1…P-10 all passed.
 """
 
 import argparse
@@ -92,6 +95,7 @@ PROBE_USER = 'Reply with a JSON object whose field "word" is the word apple.'
 PROBE_SCHEMA = {"type": "object", "properties": {"word": {"type": "string"}}, "required": ["word"],
                 "additionalProperties": False}
 PROBE_SYSTEM = "You are Qwen, created by Alibaba Cloud. You are a helpful assistant."  # the model's default, byte for byte
+OFFICIAL_CHECK_IDS = tuple(f"P-{n}" for n in range(1, 11))
 
 
 def utc_now() -> str:
@@ -136,8 +140,7 @@ def preflight(engine: LocalEngine, stage: str, items: list[Item], attested: bool
                checks.check_clean_tree(git_state(repo))]
     if stage != "probe":
         results.append(checks.check_dev_only(items))
-        results.append(checks.check_capabilities(profile and {"probe_run_id": profile.probe_run_id},
-                                                 format_mode(profile)))
+        results.append(checks.check_capabilities(profile, repo))
     isolation_check, isolation = checks.check_network_isolation(attested, runner)
     results += [isolation_check, checks.check_listener(runner), checks.check_engine_version(engine, runner),
                 checks.check_listed_model(engine)]
@@ -275,6 +278,10 @@ def finish(record: dict[str, Any], status: str, reason: str | None, started: flo
 def run_stage(engine: LocalEngine, stage: str, items: list[Item], run_dir: Path, deadline: Deadline,
               profile: SerializationProfile | None, isolation: dict[str, Any], preflight_checks: list[checks.Check],
               repo: Path = REPO, extra: dict[str, Any] | None = None) -> tuple[str, str | None]:
+    passed = {c.id for c in preflight_checks if c.passed}
+    if not passed >= set(OFFICIAL_CHECK_IDS) or not all(c.passed for c in preflight_checks):
+        # The probe's reduced preflight (no P-9, no P-10) can never start an official run.
+        raise LocalAbort("official runs need every preflight check P-1…P-10 to have passed")
     run_dir.mkdir(parents=True, exist_ok=False)
     started_wall, started = utc_now(), time.monotonic()
     run = LocalRun(engine, items, stage, run_dir, deadline, profile, repo)

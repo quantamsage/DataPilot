@@ -64,6 +64,12 @@ class SerializationProfile:
     explicit_system_replaces_default: bool
     schema_format_inserts_prompt_text: bool
     template_digest: str = TEMPLATE_DIGEST
+    # Identity of the evidence and of what was probed. P-10 compares all of them with the
+    # committed probe record and with the pinned engine and model (V-3); left empty, P-10 fails.
+    evidence_sha256: str | None = None
+    engine_version: str | None = None
+    model: str | None = None
+    model_digest: str | None = None
 
 
 # Not established until the stage-3 capability probe has run and Judy has approved

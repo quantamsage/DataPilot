@@ -23,6 +23,7 @@ BY_ID = {i.id: i for i in ITEMS}
 CLEAN = {"commit": "a" * 40, "dirty": False, "untracked": [], "dirty_including_untracked": False}
 REAL_ISOLATION = lc.check_network_isolation
 CONTENT = {"sha256": "c" * 64, "files": 1, "scope": ["app", "evals", "requirements.txt"]}
+FULL_PREFLIGHT = [lc.Check(i, True, "ok") for i in local.OFFICIAL_CHECK_IDS]
 
 
 class FakeEngine:
@@ -86,7 +87,7 @@ def run(tmp_path: Path, fake: FakeEngine, ids: list[str], deadline: Deadline | N
     items = [BY_ID[i] for i in ids]
     status, reason = local.run_stage(fake.engine(deadline), "acceptance", items, run_dir, deadline, profile,
                                      {"operator_attested": True, "system_reported": {"physical": {"Disconnected": 1}}},
-                                     [lc.Check("P-1", True, "ok")])
+                                     FULL_PREFLIGHT)
     manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
     records = [json.loads(line) for line in (run_dir / "items.jsonl").read_text(encoding="utf-8").splitlines()]
     return status, reason, manifest, records
@@ -169,6 +170,7 @@ def test_without_attestation_nothing_runs(tmp_path: Path, monkeypatch, capsys) -
 
 def test_preflight_requires_a_fully_clean_tree(monkeypatch) -> None:
     all_passing(monkeypatch)
+    monkeypatch.setattr(lc, "check_capabilities", lambda profile, repo: lc.Check("P-10", True, "ok"))  # isolate P-8
     monkeypatch.setattr(local, "git_state", lambda repo=None: CLEAN | {"untracked": ["x.py"],
                                                                         "dirty_including_untracked": True})
     result = local.preflight(FakeEngine().engine(), "acceptance", local.select("acceptance"), True, PROFILE)

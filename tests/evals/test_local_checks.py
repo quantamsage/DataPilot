@@ -10,6 +10,7 @@ import pytest
 
 from evals import local_checks as lc
 from evals.benchmark import assign_splits, load_items
+from evals.local_context import SerializationProfile
 from evals.local_provider import (
     MODEL,
     MODEL_DIGEST,
@@ -228,9 +229,12 @@ def test_holdout_items_are_refused() -> None:
     assert not lc.check_dev_only([], ITEMS).passed
 
 
-def test_capabilities_must_be_established() -> None:
-    assert not lc.check_capabilities(None, None).passed
-    assert lc.check_capabilities({"probe_run_id": "probe-x"}, "schema").passed
+def test_capabilities_must_be_established(tmp_path) -> None:
+    assert not lc.check_capabilities(None, tmp_path).passed
+    # V-3: a profile alone no longer passes; it must agree with committed probe evidence
+    # (tests/evals/test_local_capability_evidence.py has the positive and negative cases).
+    unsupported = SerializationProfile("probe-x", True, True, False)
+    assert not lc.check_capabilities(unsupported, tmp_path).passed
 
 
 # --------------------------------------------------------------------------- R-2 running model
