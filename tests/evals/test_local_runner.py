@@ -496,3 +496,81 @@ def test_local_manifest_carries_no_anthropic_only_settings(tmp_path: Path) -> No
         assert name not in settings
     assert "sdk_max_retries" not in manifest and manifest["pricing"] is None and manifest["budget"] is None
     assert set(manifest["models"]["qwen2.5-coder:3b"]) == set(local.PIPELINE_SETTINGS)
+
+
+# --------------------------------------------------------------------------- Stage 2 gaps (G-1, G-2, G-4)
+
+
+def test_observed_settings_are_the_engines_not_the_requested_ones(tmp_path: Path) -> None:
+    # G-1: the observed block must carry what /api/ps reported, which here differs from anything requested.
+    ps = {"size": 2_345_678_901, "size_vram": 1_234_567, "expires_at": "2026-12-21T09:30:00Z"}
+    _, _, manifest, _ = run(tmp_path, FakeEngine(ps=ps), ["core-003"])
+    assert manifest["local_inference"]["observed"] == {"context_length": 8192, **ps}
+    assert manifest["local_inference"]["requested"]["options"]["num_ctx"] == 8192
+
+
+def test_preflight_refuses_a_holdout_item(monkeypatch) -> None:
+    # G-2: P-9 is evaluated inside preflight, not only by item selection.
+    all_passing(monkeypatch)
+    splits = assign_splits(ITEMS)
+    held = next(i for i in ITEMS if splits[i.id] == "holdout")
+    result = local.preflight(FakeEngine().engine(), "acceptance", [BY_ID["core-003"], held], True, PROFILE)
+    p9 = [c for c in result.checks if c.id == "P-9"]
+    assert len(p9) == 1 and not p9[0].passed and held.id in p9[0].detail and not result.passed
+
+
+def test_probe_preflight_is_p1_to_p8_and_cannot_start_an_official_run(tmp_path: Path, monkeypatch) -> None:
+    # G-4: the probe's reduced checklist, and proof that it cannot be reused for an official run.
+    all_passing(monkeypatch)
+    monkeypatch.setattr(lc, "check_dev_only", lambda items: pytest.fail("P-9 is not part of the probe checklist"))
+    monkeypatch.setattr(lc, "check_capabilities", lambda profile, repo: pytest.fail("P-10 is not part of it either"))
+    result = local.preflight(FakeEngine().engine(), "probe", [], True, None)
+    assert [c.id for c in result.checks] == [f"P-{n}" for n in range(1, 9)] and result.passed
+    run_dir = tmp_path / "results" / "run-x"
+    with pytest.raises(local.LocalAbort, match="P-1…P-10"):
+        local.run_stage(FakeEngine().engine(), "acceptance", [BY_ID["core-003"]], run_dir, Deadline(None), PROFILE,
+                        {}, result.checks)
+    assert not run_dir.exists()
+
+
+def test_main_probe_stage_runs_only_the_probe(tmp_path: Path, monkeypatch, capsys) -> None:
+    # G-4: dispatch after a passing preflight; an aborted probe exits non-zero.
+    all_passing(monkeypatch)
+    assert local.main(["--stage", "probe", "--network-disconnected", "--results-dir", str(tmp_path)],
+                      engine=probe_engine(answer())) == 0
+    folders = list(tmp_path.iterdir())
+    assert len(folders) == 1 and folders[0].name.startswith("probe-")
+    assert [f.name for f in folders[0].iterdir()] == ["probe.json"]
+    assert local.main(["--stage", "probe", "--network-disconnected", "--results-dir", str(tmp_path / "b")],
+                      engine=probe_engine(answer(model="qwen2.5-coder:7b"))) == 1
+    assert "aborted" in capsys.readouterr().out
+
+
+def test_main_official_stage_exit_code_follows_the_run_status(tmp_path: Path, monkeypatch) -> None:
+    # G-4: a completed run exits 0, an aborted one 1 (never a misleading success).
+    all_passing(monkeypatch)
+    monkeypatch.setattr(lc, "check_capabilities", lambda profile, repo: lc.Check("P-10", True, "ok"))
+    monkeypatch.setattr(local, "select", lambda stage: [BY_ID["core-003"]])
+    assert local.main(["--stage", "acceptance", "--network-disconnected", "--results-dir", str(tmp_path / "a")],
+                      engine=FakeEngine().engine(), profile=PROFILE) == 0
+    manifest = json.loads(next((tmp_path / "a").glob("*/manifest.json")).read_text(encoding="utf-8"))
+    assert manifest["status"] == "completed"
+    assert local.main(["--stage", "acceptance", "--network-disconnected", "--results-dir", str(tmp_path / "b")],
+                      engine=FakeEngine(served="qwen2.5-coder:7b").engine(), profile=PROFILE) == 1
+
+
+def test_final_running_model_check_failure_aborts_the_run(tmp_path: Path) -> None:
+    # G-4: R-2 at the end of the run (the second /api/ps read) is enforced, not only after the first call.
+    fake = FakeEngine(ps_fault={2: httpx.Response(200, json={"models": []})})
+    status, reason, manifest, records = run(tmp_path, fake, ["core-003"])
+    assert fake.ps_calls == 2
+    assert status == manifest["status"] == "aborted" and "R-2" in reason
+    assert len(records) == 1
+
+
+def test_unreadable_running_model_list_aborts_the_run(tmp_path: Path) -> None:
+    # G-4: /api/ps failing is an abort, never a silent "observed: None".
+    fake = FakeEngine(ps_fault={1: httpx.Response(500, json={"error": "boom"})})
+    status, reason, _, records = run(tmp_path, fake, ["core-003", "dom2-001"])
+    assert status == "aborted" and "could not be read" in reason
+    assert [r["item_id"] for r in records] == ["core-003", "dom2-001"]

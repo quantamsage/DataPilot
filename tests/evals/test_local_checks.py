@@ -276,3 +276,10 @@ def test_hardware_summary_has_no_identifiers() -> None:
     info = lc.hardware()
     assert set(info) == {"processor", "logical_cpus", "total_ram_bytes"}
     lc.assert_shareable(json.dumps(info))
+
+
+def test_unreadable_running_model_list_aborts() -> None:
+    # G-4: an HTTP error or a non-JSON reply from /api/ps raises LocalAbort (R-2 fails closed).
+    for reply in (httpx.Response(500, json={"error": "boom"}), httpx.Response(200, text="not json")):
+        with pytest.raises(LocalAbort, match="could not be read"):
+            lc.check_running_model(engine_with(**{"/api/ps": reply}))
