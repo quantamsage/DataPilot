@@ -1,6 +1,6 @@
 # Local-model evaluation report (draft)
 
-**Status: DRAFT, 20 Dec 2026.** It is not reviewed and not for publication. Publication waits for the owner's review of this report and of the model licence. The manual review (§8) is the operator's review of an AI-drafted first pass.
+**Status: reviewed by the owner on 2026-12-20**, together with the model licence. The manual review (§8) is the operator's review of an AI-drafted first pass.
 
 This report covers one small open-weight model (`qwen2.5-coder:3b`) running locally through DataPilot. It describes what happened on DataPilot's own benchmark, on one machine. It makes no claim about other models, other data or other hardware, and it does not compare this model with any other.
 
