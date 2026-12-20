@@ -112,9 +112,10 @@ The evaluator's automatic explanation check flagged only 1 of the 16 (a misquote
 ## 8. Manual review
 
 **What this is: an operator review of an AI-drafted first pass.**
-- Claude Code prepared the review sheets: question, result preview and the explanation shown to the user. It also prepared a verbatim supplement of the model's own text for refused and failed rows, and, on request, per-row facts from the run records and datasets.
-- It proposed no labels. **Every label, flag and note below is the operator's own** (one reviewer, Quantam Sage, 20 Dec 2026).
-- The reviewer made one correction during the review: dev L015's first note said the value was only unrounded. After checking the records, the reviewer relabelled it.
+- **First-pass labels** were suggested by an AI assistant in a separate chat session. The operator (one reviewer, Quantam Sage, 20 Dec 2026) confirmed or changed each one. **The final labels, flags and notes below are the operator's.**
+- **Rows that were not routine were decided individually:** acceptance L007 and L009, and dev L001, L003 and L007. For those, the operator asked for the row's details and relevant dataset facts before deciding.
+- **The review tooling** (Claude Code) prepared the review sheets: question, result preview and the explanation shown to the user. It also prepared a verbatim supplement of the model's own text for refused and failed rows, and, on request, per-row facts from the run records and datasets. It proposed no labels.
+- **One correction during the review:** dev L015's first note said the value was only unrounded. After the run records showed a different kind of average, the operator relabelled it misleading.
 
 **Sample:**
 - **27 rows:** all 12 acceptance item-runs (6 items × 2 runs), and 15 dev items pre-registered before the dev run (seed 20261218; list SHA-256 `1c9b73ed…2293c`).
