@@ -133,13 +133,27 @@ def all_passing(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_official_runs_fail_closed_until_a_probe_result_is_pinned(tmp_path: Path, monkeypatch, capsys) -> None:
+    # Stage 3B pinned a profile, so "not pinned" is now passed explicitly (it used to be the default).
     all_passing(monkeypatch)
     fake = FakeEngine()
     code = local.main(["--stage", "acceptance", "--network-disconnected", "--results-dir", str(tmp_path)],
-                      engine=fake.engine())
+                      engine=fake.engine(), profile=None)
     out = capsys.readouterr()
     assert code == 2 and "FAIL P-10" in out.out and "no run folder was created" in out.err
     assert list(tmp_path.iterdir()) == [] and fake.chats == 0
+
+
+def test_pinned_profile_without_its_evidence_fails_closed(tmp_path: Path, monkeypatch, capsys) -> None:
+    # The default (pinned) profile, but a repository that does not hold its probe record.
+    all_passing(monkeypatch)
+    monkeypatch.setattr(lc, "check_clean_tree", lambda repo: lc.Check("P-8", True, "ok"))
+    fake = FakeEngine()
+    results = tmp_path / "results"
+    code = local.main(["--stage", "acceptance", "--network-disconnected", "--results-dir", str(results)],
+                      engine=fake.engine(), repo=tmp_path)
+    out = capsys.readouterr()
+    assert code == 2 and "FAIL P-10" in out.out and "is missing" in out.out
+    assert not results.exists() and fake.chats == 0
 
 
 def test_any_failed_check_refuses_before_anything_is_sent(tmp_path: Path, monkeypatch, capsys) -> None:

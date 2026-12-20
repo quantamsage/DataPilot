@@ -86,9 +86,22 @@ class SerializationProfile:
     model_digest: str | None = None
 
 
-# Not established until the stage-3 capability probe has run and Judy has approved
-# pinning its result here in a reviewed commit (L1-U3, C1).
-ESTABLISHED_PROFILE: SerializationProfile | None = None
+# Stage 3B (approved by Judy, 20 Dec 2026; L1-U3, C1): the result of the stage-3A capability
+# probe run 20261220T081323Z-e52fcd, recomputed from its raw calls. The record is committed
+# byte for byte at evals/capability/<probe_run_id>.json; P-10 re-checks every field below
+# against it before any official run. input_total_includes_cached is inferred (S3A-1).
+ESTABLISHED_PROFILE: SerializationProfile | None = SerializationProfile(
+    probe_run_id="probe-20261220T081323Z-e52fcd",
+    schema_format_supported=True,
+    explicit_system_replaces_default=True,
+    schema_format_inserts_prompt_text=False,
+    template_digest=TEMPLATE_DIGEST,
+    input_total_includes_cached=True,
+    evidence_sha256="676fd5c77cacab0f6b7925a6394b6cbc52be421576d5a4f6c410227ba2b564eb",
+    engine_version="0.40.23",
+    model="qwen2.5-coder:3b",
+    model_digest="f72c60cabf6237b07f6e632b2c48d533cef25eda2efbd34bed21c5e9c01e6225",
+)
 
 
 def format_mode(profile: SerializationProfile | None) -> str | None:

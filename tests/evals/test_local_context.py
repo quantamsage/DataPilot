@@ -150,8 +150,13 @@ def test_profile_for_another_template_is_not_trusted() -> None:
     assert classify_input(msgs(), None, other)["state"] == "input_completeness_unverified"
 
 
-def test_no_profile_is_pinned_until_the_probe_is_approved() -> None:
-    assert ctx.ESTABLISHED_PROFILE is None
+def test_pinned_profile_is_the_approved_stage3a_probe() -> None:
+    # Stage 3B: was "no profile is pinned until the probe is approved"; Judy approved the pin on 20 Dec.
+    pinned = ctx.ESTABLISHED_PROFILE
+    assert pinned is not None and pinned.probe_run_id == "probe-20261220T081323Z-e52fcd"
+    assert (pinned.schema_format_supported, pinned.explicit_system_replaces_default,
+            pinned.schema_format_inserts_prompt_text, pinned.input_total_includes_cached) == (True, True, False, True)
+    assert ctx.format_mode(pinned) == "schema"
     assert ctx.format_mode(None) is None
     assert ctx.format_mode(PROFILE) == "schema"
     assert ctx.format_mode(SerializationProfile("p", False, True, False)) == "json"
