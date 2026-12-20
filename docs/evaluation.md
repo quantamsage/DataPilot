@@ -366,12 +366,16 @@ budget.
 ## Local-model evaluation (Ollama)
 
 The design is `handover/07-local-model-evaluation-addendum.md` (L1, decisions
-U1–U12 and C1–C11). **The code is built and tested against a fake engine only.**
-No real local-model run has happened under it yet, and none can until the
-capability probe has run and its result has been pinned (see below). An earlier
+U1–U12 and C1–C11). Status on 20 Dec 2026:
+
+- the capability probe has run, and its findings are pinned;
+- two acceptance runs (6 items each) and one full dev run (106 items) are complete.
+
+The results are in the draft report
+[`docs/local-evaluation-report.md`](local-evaluation-report.md). An earlier
 experimental smoke test (17 Dec 2026, six dev items, uncommitted code that this
-module replaced) is not an evaluation result. Each
-stage (probe, acceptance, full dev run) needs Judy's separate approval.
+module replaced) is not an evaluation result. Each stage needs Judy's separate
+approval.
 
 The model sees exactly what production sends. Items go through `run_analysis`
 with the same prompts, validator, Phase 2 column restrictions, read-only
@@ -381,21 +385,23 @@ executor and correction loop. Nothing about Ollama is in the `app/` package.
 |---|---|
 | `evals/local_provider.py` | The only HTTP client: fixed `http://127.0.0.1:11434`, `trust_env=False`, `follow_redirects=False`; pinned model `qwen2.5-coder:3b` (full digest) and options (temperature 0, seed 42, `num_ctx` 8192, `num_predict` 1024). Records engine telemetry; lists fields the engine did not report instead of estimating them |
 | `evals/local_checks.py` | Preflight checks P-1…P-10 and the running-model check R-2 |
-| `evals/local_context.py` | Input-completeness classification |
+| `evals/local_context.py` | Input-completeness classification and the pinned capability profile |
 | `evals/local.py` | The runner: `--stage probe / acceptance / dev` |
 | `evals/local_review.py` | The pre-registered manual-review sample |
 | `evals/local_report.py` | Local report sections |
 
 ### Fail-closed preflight
 
-If any check fails, nothing is sent and no run folder is created:
+All ten checks run, and every failure is printed. If any check fails, nothing
+is sent to the model and no run folder is created. The probe stage runs P-1 to P-8.
 
 - **P-1:** endpoint and model are fixed in code (no option to change them).
 - **P-2:** engine version 0.40.23 from both the service and the command line.
   A change stops real runs until Judy approves re-pinning (C2).
-- **P-3:** the model is listed with the pinned digest and details, and is not
-  marked remote.
+- **P-3:** the model is listed with the pinned digest and details (GGUF, qwen2,
+  3.1B, Q4_K_M), and is not marked remote.
 - **P-4:** the model manifest and all six files it names are re-hashed in full.
+  This runs only if every other check passed.
 - **P-5:** the process listening on 127.0.0.1:11434 is `ollama`.
 - **P-6:** network isolation:
   - the operator attests it (`--network-disconnected`);
@@ -406,10 +412,17 @@ If any check fails, nothing is sent and no run folder is created:
 - **P-8:** a clean tree, with no untracked files either (stricter than the paid
   runner, C5).
 - **P-9:** dev items only; the hold-out split is refused.
-- **P-10:** engine capabilities established by the approved probe.
-  `evals.local_context.ESTABLISHED_PROFILE` is `None` until a reviewed commit
-  pins the probe's findings, so **acceptance and dev runs refuse to start
-  today**.
+- **P-10:** the engine capabilities pinned in
+  `evals.local_context.ESTABLISHED_PROFILE` agree with their evidence:
+  - The probe record they come from is committed byte for byte at
+    `evals/capability/<probe run id>.json` (`*.json -text`, so git never
+    rewrites line endings).
+  - P-10 checks that file's SHA-256 against the hash pinned in the profile.
+  - It then re-derives every finding from the record, and checks the engine
+    version, model, digest and template.
+  - Any disagreement, a missing file or an unpinned profile refuses the run.
+
+  The pinned probe is `probe-20261220T081323Z-e52fcd`.
 
 ### Capability probe (stage 3)
 
@@ -424,8 +437,12 @@ Equal input-token totals for A and B mean an explicit system message replaces
 the default. Equal totals for B and C mean the schema adds no prompt text. A's
 reply shows whether schema-constrained output works.
 
+The engine's input total already includes tokens served from its prompt cache,
+so cached tokens are never added to it. This is inferred from the probe
+(cached = total − 1 in B and C), not documented engine behaviour.
+
 The probe writes `probe-<run id>/probe.json` and changes no setting. A person
-pins its result.
+reviews it and pins its result in a commit.
 
 ### Input completeness
 
@@ -443,24 +460,27 @@ Every call gets one of three states:
 
   This state is possible only with a pinned serialization profile from the
   probe, and only if schema output inserts no prompt text.
-- **`input_completeness_unverified`:** everything else, including every call
-  made today.
+- **`input_completeness_unverified`:** everything else, including telemetry
+  that is missing or inconsistent.
 
 Token telemetry alone never makes a call "verified".
 
-### Lifecycle and deadlines
+### Lifecycle: stop at the first problem
 
-- **Deadlines (C11):** 30 minutes per acceptance run and a provisional 4 hours
-  for the dev run. Each call's timeout is the 300-second per-call limit cut to
-  the run time left, so a slow call cannot overrun the deadline. No call starts
-  with less than one second left.
+- **Deadlines (C11):**
+  - 10 minutes for the probe, 30 minutes per acceptance run, and 5 hours for
+    the dev run (raised from 4 hours after the acceptance runs measured the
+    real speed).
+  - Each call's timeout is the 300-second per-call limit cut to the run time
+    left, so a slow call cannot overrun the deadline.
+  - No call starts with less than one second left.
 - **Manifest:** written with status `running` before the first item. Each item
   is appended to `items.jsonl` and flushed as soon as it finishes.
-- **Aborts:** a run stops on any of these:
+- **Aborts:** the first of these stops the run:
   - the deadline;
   - Ctrl+C;
   - a served-model mismatch;
-  - a loaded context length other than 8192;
+  - a change in the loaded model, digest or context length (R-2);
   - a repository change (checked before every item with the content
     fingerprint);
   - a rejected schema format (never silently downgraded to plain JSON);
@@ -476,6 +496,34 @@ Token telemetry alone never makes a call "verified".
   - privacy-safe hardware (processor, CPU count, RAM);
   - nothing that identifies the user or machine. A write is refused if a home
     path or user or host name would appear.
+
+### Offline procedure for the operator
+
+1. Check out the approved commit. `git status --porcelain` must print nothing.
+2. Disconnect every physical network adapter. Keep the machine plugged in and
+   awake for the whole run (up to 5 hours for the dev run).
+3. Don't restart or update Ollama. A different engine version fails P-2.
+4. From the repository root, run one stage, for example:
+
+   ```powershell
+   python -m evals.local --stage dev --network-disconnected --review-preregistration <pre-registration file>; "exit code: $LASTEXITCODE"
+   ```
+
+   The console prints the ten preflight lines, then nothing until the final
+   line, `dev run <run id>: completed` (exit code 0). To check progress
+   without disturbing the run, count the lines of
+   `evals\results\<run id>\items.jsonl` from a second window.
+5. If preflight fails (exit code 2, no run folder), fix only the operator-side
+   causes:
+   - a missing flag;
+   - a connected adapter;
+   - an API key in the environment, by opening a new window.
+
+   For anything else, stop and report.
+6. If a run aborts (exit code 1) or is interrupted, **stop and report. Don't
+   re-run.** A second run is a new repetition and needs approval.
+
+Wrong answers, refusals and failed items are outcomes, not run failures.
 
 ### Metrics
 
@@ -494,6 +542,10 @@ Task success is shown over scorable items **and** conservatively, over every
 selected item with exclusions counted as failures. Local reports say "incorrect
 results (confidence not measured)", never "confidently incorrect".
 
+Validator rejections are counted for the model's own proposals only. The
+locally supplied first reply of a correction item is reported on a separate
+line.
+
 ### Manual review (C10)
 
 27 reviews:
@@ -503,4 +555,4 @@ results (confidence not measured)", never "confidently incorrect".
   --write-preregistration FILE`).
 
 The dev run refuses a pre-registration file that does not match the method
-exactly.
+exactly. Its contents, not its path, are recorded in the manifest.

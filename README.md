@@ -395,7 +395,7 @@ executor**. Answers are checked against gold answers computed independently from
 the source data. Methodology, scoring, budget guard and limitations:
 [`docs/evaluation.md`](docs/evaluation.md).
 
-It has been tested offline only. **No real-model results exist yet**, so this
+It has been tested offline only. **No results from Claude models exist yet**, so this
 README makes no performance claims. The first paid run is a $5 pilot
 ([`evals/PILOT.md`](evals/PILOT.md)) that needs explicit approval.
 
@@ -404,10 +404,18 @@ python -m evals.run --offline --limit 10      # harness self-test, no key, no co
 python -m evals.report evals/results/<run id> # report with denominators and intervals
 ```
 
-A local-model mode (`python -m evals.local`, Ollama on the loopback address only)
-is implemented and tested against a fake engine. It refuses to run until an
-approved capability probe has been pinned, and no local results are reported
-here. See [Local-model evaluation](docs/evaluation.md#local-model-evaluation-ollama).
+A local-model mode (`python -m evals.local`) runs the same questions through the
+same safeguards with a small open-weight model served by Ollama on the loopback
+address, with the network disconnected. Before anything is sent to the model,
+ten preflight checks must pass. They cover the engine version, the model files,
+the listener, the network adapters, a clean tree and dev items only. P-10 checks
+the pinned engine capabilities against the committed probe record
+(`evals/capability/`). During a run, the first problem stops it, and every item
+is still accounted for. The probe, two acceptance runs and one full dev run were
+completed offline on 20 Dec 2026. Their results are in a **draft, unreviewed**
+report ([`docs/local-evaluation-report.md`](docs/local-evaluation-report.md)),
+so this README quotes no figures from it. Procedure:
+[Local-model evaluation](docs/evaluation.md#local-model-evaluation-ollama).
 
 ## Known limitations
 
