@@ -1,0 +1,289 @@
+{
+  "abort_reason": null,
+  "calls": {
+    "A_no_system_schema": {
+      "content": "{\n  \"word\": \"apple\"\n}",
+      "done_reason": "stop",
+      "latency_seconds": 22.906,
+      "loaded_model": {
+        "context_length": 8192,
+        "expires_at": "2026-12-20T11:43:50.2301209+03:00",
+        "size": 2420574780,
+        "size_vram": 0
+      },
+      "request": {
+        "format": {
+          "additionalProperties": false,
+          "properties": {
+            "word": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "word"
+          ],
+          "type": "object"
+        },
+        "keep_alive": "30m",
+        "messages": [
+          {
+            "content": "Reply with a JSON object whose field \"word\" is the word apple.",
+            "role": "user"
+          }
+        ],
+        "model": "qwen2.5-coder:3b",
+        "options": {
+          "num_ctx": 8192,
+          "num_predict": 1024,
+          "seed": 42,
+          "temperature": 0
+        },
+        "stream": false
+      },
+      "served_model": "qwen2.5-coder:3b",
+      "state": "answered",
+      "telemetry": {
+        "eval_count": 10,
+        "eval_duration": 3327897000,
+        "load_duration": 15178080700,
+        "prompt_eval_cached_count": 0,
+        "prompt_eval_count": 44,
+        "prompt_eval_duration": 4360572000,
+        "total_duration": 22899850600
+      },
+      "telemetry_unavailable": []
+    },
+    "B_default_system_schema": {
+      "content": "{\n  \"word\": \"apple\"\n}",
+      "done_reason": "stop",
+      "latency_seconds": 3.422,
+      "loaded_model": {
+        "context_length": 8192,
+        "expires_at": "2026-12-20T11:43:53.6768397+03:00",
+        "size": 2420574780,
+        "size_vram": 0
+      },
+      "request": {
+        "format": {
+          "additionalProperties": false,
+          "properties": {
+            "word": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "word"
+          ],
+          "type": "object"
+        },
+        "keep_alive": "30m",
+        "messages": [
+          {
+            "content": "You are Qwen, created by Alibaba Cloud. You are a helpful assistant.",
+            "role": "system"
+          },
+          {
+            "content": "Reply with a JSON object whose field \"word\" is the word apple.",
+            "role": "user"
+          }
+        ],
+        "model": "qwen2.5-coder:3b",
+        "options": {
+          "num_ctx": 8192,
+          "num_predict": 1024,
+          "seed": 42,
+          "temperature": 0
+        },
+        "stream": false
+      },
+      "served_model": "qwen2.5-coder:3b",
+      "state": "answered",
+      "telemetry": {
+        "eval_count": 10,
+        "eval_duration": 2858264000,
+        "load_duration": 41052200,
+        "prompt_eval_cached_count": 43,
+        "prompt_eval_count": 44,
+        "prompt_eval_duration": 496608000,
+        "total_duration": 3415015500
+      },
+      "telemetry_unavailable": []
+    },
+    "C_default_system_no_format": {
+      "content": "```json\n{\n  \"word\": \"apple\"\n}\n```",
+      "done_reason": "stop",
+      "latency_seconds": 4.796,
+      "loaded_model": {
+        "context_length": 8192,
+        "expires_at": "2026-12-20T11:43:58.4971766+03:00",
+        "size": 2420574780,
+        "size_vram": 0
+      },
+      "request": {
+        "keep_alive": "30m",
+        "messages": [
+          {
+            "content": "You are Qwen, created by Alibaba Cloud. You are a helpful assistant.",
+            "role": "system"
+          },
+          {
+            "content": "Reply with a JSON object whose field \"word\" is the word apple.",
+            "role": "user"
+          }
+        ],
+        "model": "qwen2.5-coder:3b",
+        "options": {
+          "num_ctx": 8192,
+          "num_predict": 1024,
+          "seed": 42,
+          "temperature": 0
+        },
+        "stream": false
+      },
+      "served_model": "qwen2.5-coder:3b",
+      "state": "answered",
+      "telemetry": {
+        "eval_count": 14,
+        "eval_duration": 4508796000,
+        "load_duration": 26805000,
+        "prompt_eval_cached_count": 43,
+        "prompt_eval_count": 44,
+        "prompt_eval_duration": 240074000,
+        "total_duration": 4795007200
+      },
+      "telemetry_unavailable": []
+    }
+  },
+  "checks": [
+    {
+      "detail": "endpoint and model are fixed in code; no override exists",
+      "id": "P-1",
+      "passed": true
+    },
+    {
+      "detail": "engine 0.40.23 (service and command line)",
+      "id": "P-2",
+      "passed": true
+    },
+    {
+      "detail": "qwen2.5-coder:3b listed with the pinned digest and details; not remote",
+      "id": "P-3",
+      "passed": true
+    },
+    {
+      "detail": "manifest and 6 model files re-hashed: all match the pinned digests",
+      "id": "P-4",
+      "passed": true
+    },
+    {
+      "detail": "the listener on 127.0.0.1:11434 is the process 'ollama'",
+      "id": "P-5",
+      "passed": true
+    },
+    {
+      "detail": "operator-attested; no physical adapter reports 'Up'",
+      "id": "P-6",
+      "passed": true
+    },
+    {
+      "detail": "no Anthropic credential in the environment",
+      "id": "P-7",
+      "passed": true
+    },
+    {
+      "detail": "clean working tree at fa54c1ac71f4",
+      "id": "P-8",
+      "passed": true
+    }
+  ],
+  "content": {
+    "end": {
+      "files": 106,
+      "scope": [
+        "app",
+        "evals",
+        "requirements.txt"
+      ],
+      "sha256": "cb55979f8823ae37de2835c22f83b33b29e5aaa1a4cf49fb48f7192c3ab6f893"
+    },
+    "start": {
+      "files": 106,
+      "scope": [
+        "app",
+        "evals",
+        "requirements.txt"
+      ],
+      "sha256": "cb55979f8823ae37de2835c22f83b33b29e5aaa1a4cf49fb48f7192c3ab6f893"
+    }
+  },
+  "elapsed_seconds": 35.172,
+  "engine_pinned_version": "0.40.23",
+  "findings": {
+    "explicit_system_replaces_default": false,
+    "input_token_totals": {
+      "A": 44,
+      "B": 87,
+      "C": 87
+    },
+    "method": "A has no system message, so the engine adds the default; B sends the default text explicitly; equal totals mean an explicit system message replaces the default. B and C differ only in the schema format; equal totals mean the schema adds no prompt text. A total for A below B's may instead mean the engine adds no default at all: read the raw per-call telemetry.",
+    "schema_format_inserts_prompt_text": false,
+    "schema_format_supported": true,
+    "status": "FINDINGS ONLY: not pinned. Pinning needs a reviewed commit with Judy's approval."
+  },
+  "finished_at_utc": "2026-12-20T08:13:58+00:00",
+  "git": {
+    "commit": "fa54c1ac71f4bafdad8290ddc1794d8899ad12e6",
+    "dirty": false,
+    "dirty_including_untracked": false,
+    "untracked": []
+  },
+  "git_end": {
+    "commit": "fa54c1ac71f4bafdad8290ddc1794d8899ad12e6",
+    "dirty": false,
+    "dirty_including_untracked": false,
+    "untracked": []
+  },
+  "identity": {
+    "observed": {
+      "engine_version": "0.40.23",
+      "loaded": [
+        {
+          "digest": "f72c60cabf6237b07f6e632b2c48d533cef25eda2efbd34bed21c5e9c01e6225",
+          "model": "qwen2.5-coder:3b",
+          "name": "qwen2.5-coder:3b"
+        }
+      ],
+      "served_models": {
+        "A_no_system_schema": "qwen2.5-coder:3b",
+        "B_default_system_schema": "qwen2.5-coder:3b",
+        "C_default_system_no_format": "qwen2.5-coder:3b"
+      }
+    },
+    "requested": {
+      "engine_version": "0.40.23",
+      "model": "qwen2.5-coder:3b",
+      "model_digest": "f72c60cabf6237b07f6e632b2c48d533cef25eda2efbd34bed21c5e9c01e6225"
+    }
+  },
+  "mode": "local:probe",
+  "model": "qwen2.5-coder:3b",
+  "network_isolation": {
+    "operator_attested": true,
+    "statement": "network disconnected (operator-attested; physical adapters system-reported down). Neither is independent proof of network isolation.",
+    "system_reported": {
+      "physical": {
+        "Disconnected": 2
+      },
+      "virtual": {
+        "Disconnected": 8,
+        "Not Present": 4,
+        "Up": 5
+      }
+    }
+  },
+  "note": "Synthetic prompts only; no benchmark content. Not an evaluation result.",
+  "operator": "Quantam Sage",
+  "run_id": "probe-20261220T081323Z-e52fcd",
+  "started_at_utc": "2026-12-20T08:13:23+00:00",
+  "status": "completed"
+}

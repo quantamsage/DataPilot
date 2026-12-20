@@ -31,17 +31,60 @@ RECORDED_SETTINGS = (
 )
 
 
-def _git(*args: str) -> str | None:
+def _git(*args: str, repo: Path = REPO) -> str | None:
     try:
-        done = subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True, timeout=10, check=True)
+        done = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, timeout=10, check=True)
     except (OSError, subprocess.SubprocessError):
         return None
     return done.stdout.strip()
 
 
-def git_state() -> dict[str, Any]:
-    status = _git("status", "--porcelain", "--untracked-files=no")
-    return {"commit": _git("rev-parse", "HEAD"), "dirty": None if status is None else bool(status)}
+def git_state(repo: Path = REPO) -> dict[str, Any]:
+    """Commit and working-tree state.
+
+    ``dirty`` keeps its original meaning (tracked changes only); the paid-run gate in
+    ``evals.run`` relies on it and is unchanged. ``untracked`` and
+    ``dirty_including_untracked`` are additive: they also count files git does not
+    track yet (ignored files, such as run outputs, are not counted). Local official
+    runs require ``dirty_including_untracked`` to be false.
+    """
+    status = _git("status", "--porcelain", "--untracked-files=no", repo=repo)
+    full = _git("status", "--porcelain=v1", "-z", "--untracked-files=all", repo=repo)
+    entries = [] if full is None else [e for e in full.split("\0") if e]
+    untracked = None if full is None else sorted(e[3:] for e in entries if e.startswith("?? "))
+    return {
+        "commit": _git("rev-parse", "HEAD", repo=repo),
+        "dirty": None if status is None else bool(status),
+        "untracked": untracked,
+        "dirty_including_untracked": None if full is None else bool(entries),
+    }
+
+
+# Repository content that determines how a run behaves. Paths are repo-relative.
+# Ignored files (run outputs under evals/results/, caches, evals/.env, databases) are
+# never listed by ``git ls-files --exclude-standard`` and so never hashed or read.
+CONTENT_SCOPE = ("app", "evals", "requirements.txt")
+CONTENT_EXCLUDED_PREFIXES = ("evals/results/", "evals/tmp/")
+
+
+def content_fingerprint(repo: Path = REPO, scope: tuple[str, ...] = CONTENT_SCOPE) -> dict[str, Any] | None:
+    """SHA-256 over the path and bytes of every tracked or untracked, non-ignored file in ``scope``.
+
+    Detects edits, additions (untracked files included) and deletions. Runtime outputs
+    (``CONTENT_EXCLUDED_PREFIXES`` and anything git ignores) are excluded, so a run's own
+    result files never count as a change. Returns None if git is unavailable.
+    """
+    listing = _git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *scope, repo=repo)
+    if listing is None:
+        return None
+    paths = sorted({p for p in listing.split("\0") if p and not p.startswith(CONTENT_EXCLUDED_PREFIXES)
+                    and not Path(p).name.startswith(".env")})
+    digest = hashlib.sha256()
+    for path in paths:
+        file = repo / path
+        content = hashlib.sha256(file.read_bytes()).hexdigest() if file.is_file() else "missing"
+        digest.update(f"{path}\0{content}\n".encode())
+    return {"sha256": digest.hexdigest(), "files": len(paths), "scope": list(scope)}
 
 
 def prompt_fingerprint() -> str:

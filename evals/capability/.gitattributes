@@ -1,0 +1,2 @@
+# Pinned probe evidence is hashed byte for byte (P-10): never convert its line endings.
+*.json -text

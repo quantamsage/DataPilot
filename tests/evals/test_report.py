@@ -1,6 +1,7 @@
 """Replay and report on an offline fixture run that mixes every kind of outcome and exclusion."""
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -171,3 +172,26 @@ def test_cli_draws_a_blinded_review_sample_and_never_overwrites_it(run_dir: Path
     # Unlabelled: the report says so instead of inventing an assessment.
     assert report_cli.main([str(folder), "--labels", str(folder / "manual-review" / "review.csv")]) == 0
     assert "Not reviewed" in (folder / "report.md").read_text(encoding="utf-8")
+
+
+def test_combined_sampling_refuses_a_historical_local_manifest_beside_a_corrected_one(run_dir: Path, tmp_path: Path,
+                                                                                      capsys) -> None:
+    # G-3: runs that differ only in local_manifest_format are not combined into one review sample.
+    def copy(name: str, manifest_format: int | None) -> Path:
+        folder = tmp_path / name
+        shutil.copytree(run_dir, folder, ignore=shutil.ignore_patterns("manual-review", "report.*"))
+        manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+        manifest["run_id"] = name
+        manifest.pop("local_manifest_format", None)
+        if manifest_format is not None:
+            manifest["local_manifest_format"] = manifest_format
+        (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return folder
+
+    corrected, historical = copy("corrected", 2), copy("historical", None)
+    sample = ["--review-sample", "4", "--seed", "1"]
+    assert report_cli.main([str(corrected), "--additional-run", str(historical), *sample]) == 2
+    assert "incompatible run provenance" in capsys.readouterr().err
+    assert not (corrected / "manual-review").exists()
+    # Control: the same two runs are accepted once their formats agree.
+    assert report_cli.main([str(copy("historical-2", None)), "--additional-run", str(historical), *sample]) == 0
