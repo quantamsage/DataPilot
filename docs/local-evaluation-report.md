@@ -1,4 +1,4 @@
-# Local-model evaluation report (draft)
+# Local-model evaluation report
 
 **Status: reviewed by the owner on 2026-12-20**, together with the model licence. The manual review (§8) is the operator's review of an AI-drafted first pass.
 
