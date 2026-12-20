@@ -94,10 +94,11 @@ def telemetry_summary(scored: list[dict[str, Any]]) -> dict[str, Any]:
     unavailable = Counter(u["field"] for c in calls for u in c.get("params", {}).get("telemetry_unavailable", []))
     return {
         "calls": len(calls),
-        "latency_seconds": {"p50": percentile(latency, 0.5), "p90": percentile(latency, 0.9),
+        # metrics.percentile takes q on a 0-100 scale (L-1: 0.5 and 0.9 here returned the minimum).
+        "latency_seconds": {"p50": percentile(latency, 50), "p90": percentile(latency, 90),
                             "max": max(latency) if latency else None},
         "load_seconds_max": max(load) if load else None,
-        "output_tokens_per_second_p50": percentile(rates, 0.5),
+        "output_tokens_per_second_p50": percentile(rates, 50),
         "input_completeness": dict(sorted(states.items())),
         "output_cut_off_calls": sum(c.get("stop_reason") == "length" for c in calls),
         "telemetry_unavailable": dict(sorted(unavailable.items())),

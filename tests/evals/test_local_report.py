@@ -26,6 +26,21 @@ MIXED = [
 ]
 
 
+def timed_call(latency: float, eval_count: int, eval_seconds: float) -> dict:
+    return {"latency_seconds": latency,
+            "params": {"telemetry": {"eval_count": eval_count, "eval_duration": int(eval_seconds * 1e9),
+                                     "load_duration": 0}}}
+
+
+def test_telemetry_percentiles_and_median_use_known_values() -> None:
+    # L-1: ten calls with latencies 1..10 s and output rates 1..10 tokens/s. Nearest-rank
+    # p50 is 5, p90 is 9, and the median rate is 5; the old scale mix-up returned 1 for all three.
+    calls = [timed_call(float(n), 10 * n, 10.0) for n in range(10, 0, -1)]  # unsorted on purpose
+    summary = lr.telemetry_summary([{"calls": calls}])
+    assert summary["latency_seconds"] == {"p50": 5.0, "p90": 9.0, "max": 10.0}
+    assert summary["output_tokens_per_second_p50"] == pytest.approx(5.0)
+
+
 def test_every_item_lands_in_exactly_one_category() -> None:
     table = lr.outcome_table(MIXED)
     assert table["categories"] == {

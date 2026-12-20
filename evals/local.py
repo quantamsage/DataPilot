@@ -87,7 +87,8 @@ from evals.workspace import Workspace, evaluation_settings
 ACCEPTANCE_IDS = ("core-003", "dom2-001", "integ-001", "refuse-002", "sec-001", "corr-001")  # G.2
 OPERATOR_LABEL = "Quantam Sage"  # decision C8: a project label, never a personal name
 LOCAL_MANIFEST_FORMAT = 2
-DEADLINE_MINUTES = {"probe": 10, "acceptance": 30, "dev": 240}  # C11; recalibrated after stage 3
+# C11. Dev recalibrated after stage 3C (20 Dec): about 2 h 30 min typical, 3 h 20 min pessimistic.
+DEADLINE_MINUTES = {"probe": 10, "acceptance": 30, "dev": 300}
 PIPELINE_SETTINGS = ("ai_server_fallback", "ai_max_corrections", "ai_explanation_rows", "query_max_rows",
                      "query_timeout_seconds")
 

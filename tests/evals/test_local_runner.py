@@ -608,3 +608,8 @@ def test_unreadable_running_model_list_aborts_the_run(tmp_path: Path) -> None:
     status, reason, _, records = run(tmp_path, fake, ["core-003", "dom2-001"])
     assert status == "aborted" and "could not be read" in reason
     assert [r["item_id"] for r in records] == ["core-003", "dom2-001"]
+
+
+def test_stage_deadlines() -> None:
+    # Dev raised from 240 to 300 min after the stage-3C recalibration (pessimistic 3 h 20 min); acceptance unchanged.
+    assert local.DEADLINE_MINUTES == {"probe": 10, "acceptance": 30, "dev": 300}
