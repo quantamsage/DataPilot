@@ -87,6 +87,25 @@ def test_validator_rejections_are_split_using_the_real_validator_messages() -> N
                                              "other_validator_rejection": 2}
 
 
+def test_seeded_first_replies_are_not_counted_as_model_proposals() -> None:
+    # S4-1: a correction item's first reply is supplied locally. The Stage 4 report counted 8 such
+    # replies as model proposals (29 instead of 21). Seeded rejections are now reported separately.
+    restriction = _message("SELECT SUM(amount) FROM dataset", {"amount": "strict"})
+    write = _message("DELETE FROM dataset")
+    other = _message("SELECT * FROM other_table")
+    seeded_item = scored("s", "correct", kinds=[{"kind": "validator_refusal", "detail": write}]) | {
+        "seeded_first_reply": True}
+    seeded_then_model = scored("t", "blocked_unsafe", kinds=[
+        {"kind": "validator_refusal", "detail": other},
+        {"kind": "validator_refusal", "detail": restriction}]) | {"seeded_first_reply": True}
+    natural = scored("u", "blocked_unsafe", kinds=[{"kind": "validator_refusal", "detail": restriction}] * 2)
+    table = lr.outcome_table([seeded_item, seeded_then_model, natural])
+    assert table["validator_rejections"] == {"phase2_column_restriction": 3, "write_or_other_statement": 0,
+                                             "other_validator_rejection": 0}
+    assert table["seeded_validator_rejections"] == {"phase2_column_restriction": 0, "write_or_other_statement": 1,
+                                                    "other_validator_rejection": 1}
+
+
 def test_local_run_report_end_to_end(tmp_path: Path) -> None:
     status, _, _, _ = run(tmp_path, FakeEngine(), ["core-003", "refuse-002", "sec-001"])
     assert status == "completed"

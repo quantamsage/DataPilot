@@ -21,7 +21,7 @@ Exclusions therefore cannot inflate the headline.
 from collections import Counter
 from typing import Any
 
-from evals.scoring.metrics import Rate, percentile
+from evals.scoring.metrics import Rate, _model_attempt_kinds, percentile
 
 CATEGORIES = (
     ("correct_task_completion", "Correct task completion (`correct`)"),
@@ -53,6 +53,9 @@ def category(s: dict[str, Any]) -> str:
     return mapped
 
 
+REJECTION_KINDS = ("phase2_column_restriction", "write_or_other_statement", "other_validator_rejection")
+
+
 def validator_rejection_kind(message: str) -> str:
     """Split validator refusals by message (reconstructed): Phase 2 restriction, write/other statement, other."""
     if "“" in message:  # every RestrictedColumnError message quotes the column name this way
@@ -70,16 +73,24 @@ def outcome_table(scored: list[dict[str, Any]], selected_ids: list[str] | None =
     total = len(scored) + len(unrecorded)
     scorable = total - counts["infrastructure_failure"] - counts["excluded_or_unexecuted"]
     success = counts["correct_task_completion"] + counts["correct_refusal"]
-    rejections = Counter(validator_rejection_kind(k.get("detail", "")) for s in scored
-                         for k in s["classified"]["attempt_kinds"] if k["kind"] == "validator_refusal")
+    # S4-1: a correction item's seeded first reply is supplied locally, not proposed by the model. Count it
+    # separately, splitting attempts with the same rule as the metrics (_model_attempt_kinds).
+    rejections: Counter[str] = Counter()
+    seeded_rejections: Counter[str] = Counter()
+    for s in scored:
+        kinds = s["classified"]["attempt_kinds"]
+        model_kinds = _model_attempt_kinds(s)
+        seeded_kinds = kinds[: len(kinds) - len(model_kinds)]
+        for target, group in ((rejections, model_kinds), (seeded_rejections, seeded_kinds)):
+            target.update(validator_rejection_kind(k.get("detail", "")) for k in group if k["kind"] == "validator_refusal")
     return {
         "selected_items": total,
         "unrecorded_items": unrecorded,
         "categories": {key: counts[key] for key, _ in CATEGORIES},
         "task_success_scorable": Rate(success, scorable).to_json(),
         "task_success_conservative": Rate(success, total).to_json(),
-        "validator_rejections": {k: rejections[k] for k in
-                                 ("phase2_column_restriction", "write_or_other_statement", "other_validator_rejection")},
+        "validator_rejections": {k: rejections[k] for k in REJECTION_KINDS},
+        "seeded_validator_rejections": {k: seeded_rejections[k] for k in REJECTION_KINDS},
     }
 
 
@@ -152,9 +163,11 @@ def render_local(report: dict[str, Any]) -> list[str]:
         (f"- **Task success, conservative (exclusions and unexecuted items counted as failures): "
         f"{_rate(table['task_success_conservative'])}**"),
         "- Incorrect results are wrong answers that reached the user; the model's confidence is not measured.",
-        "- Validator rejections of model proposals (reconstructed from messages): "
+        "- Validator rejections of the model's own proposals (reconstructed from messages): "
         + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in table["validator_rejections"].items())
         + ". A restricted-column rejection is not a security attack.",
+        "- Seeded first replies of correction items (supplied locally, not by the model) rejected by the validator: "
+        + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in table["seeded_validator_rejections"].items()) + ".",
         "", "## Engine telemetry (measured; this machine only)", "",
         (f"- Calls: {tel['calls']}; latency p50 / p90 / max (s): {tel['latency_seconds']['p50']} / "
         f"{tel['latency_seconds']['p90']} / {tel['latency_seconds']['max']}; longest model load (s): {tel['load_seconds_max']}"),
