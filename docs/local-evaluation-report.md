@@ -29,6 +29,8 @@ A high score on one says nothing about the others. In particular, a safe system 
 | Hardware | one Windows 11 laptop: Intel CPU with 8 logical cores, 16 GB RAM. **CPU only** (no GPU used). Python 3.12.10, SQLite 3.49.1 |
 | Application path | the same prompts, validator, column restrictions, read-only executor and correction loop that production uses (`run_analysis`). Nothing about the local engine is in the application package |
 
+The model, qwen2.5-coder:3b, is licensed under the Qwen Research License (non-commercial research and evaluation use); no model weights are included in this repository.
+
 **Offline procedure** (every run):
 1. The operator disconnects every physical network adapter.
 2. The operator starts the run from a clean, committed tree.
