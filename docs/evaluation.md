@@ -371,7 +371,7 @@ U1–U12 and C1–C11). Status on 20 Dec 2026:
 - the capability probe has run, and its findings are pinned;
 - two acceptance runs (6 items each) and one full dev run (106 items) are complete.
 
-The results are in the draft report
+The results are in the report
 [`docs/local-evaluation-report.md`](local-evaluation-report.md). An earlier
 experimental smoke test (17 Dec 2026, six dev items, uncommitted code that this
 module replaced) is not an evaluation result. Each stage needs Judy's separate

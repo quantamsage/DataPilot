@@ -412,9 +412,9 @@ the listener, the network adapters, a clean tree and dev items only. P-10 checks
 the pinned engine capabilities against the committed probe record
 (`evals/capability/`). During a run, the first problem stops it, and every item
 is still accounted for. The probe, two acceptance runs and one full dev run were
-completed offline on 20 Dec 2026. Their results are in a **draft, unreviewed**
-report ([`docs/local-evaluation-report.md`](docs/local-evaluation-report.md)),
-so this README quotes no figures from it. Procedure:
+completed offline on 20 Dec 2026. Their results are in the report
+[`docs/local-evaluation-report.md`](docs/local-evaluation-report.md);
+this README quotes no figures from it. Procedure:
 [Local-model evaluation](docs/evaluation.md#local-model-evaluation-ollama).
 
 ## Known limitations
