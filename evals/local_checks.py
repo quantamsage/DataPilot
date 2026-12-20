@@ -303,7 +303,8 @@ def capability_problems(profile: SerializationProfile, repo: Path) -> list[str]:
         established = probe_findings(record["calls"])  # recomputed from the raw calls, not the recorded flags
     except (KeyError, TypeError, AttributeError, ValueError):
         return [*problems, "the probe evidence is malformed"]
-    for name in ("schema_format_supported", "explicit_system_replaces_default", "schema_format_inserts_prompt_text"):
+    for name in ("schema_format_supported", "explicit_system_replaces_default", "schema_format_inserts_prompt_text",
+                 "input_total_includes_cached"):
         if established[name] is None or established[name] != getattr(profile, name):
             problems.append(f"the profile says {name}={getattr(profile, name)!r}, the evidence shows {established[name]!r}")
     return problems

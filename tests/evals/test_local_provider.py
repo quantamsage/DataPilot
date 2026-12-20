@@ -143,6 +143,17 @@ def test_call_record_carries_telemetry_and_zero_cost() -> None:
     assert record.params["telemetry"]["eval_duration"] == 400_000_000
     assert record.params["telemetry_unavailable"] == []
     assert record.error_class is None and record.latency_seconds is not None
+
+
+def test_cached_tokens_are_recorded_separately_and_not_added_to_the_input_total() -> None:
+    # S3A-1: the engine's prompt_eval_count already includes the cached part; usage (manifests,
+    # reports and metrics read it) keeps the total as reported and the cached part beside it.
+    engine = Engine(chat_response(prompt_eval_count=900, prompt_eval_cached_count=850))
+    provider, recorder = engine.provider()
+    provider.complete_json("S", "U", SQL_RESPONSE_SCHEMA)
+    [record] = recorder.records
+    assert record.usage == {"input_tokens": 900, "output_tokens": 40, "cached_input_tokens": 850}
+    assert record.params["telemetry"]["prompt_eval_cached_count"] == 850
     assert len(record.prompt_sha256) == 64
 
 

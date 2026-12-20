@@ -74,10 +74,65 @@ def test_reserved_output_capacity_is_part_of_the_budget() -> None:
     assert classify_input(msgs("", "x" * (edge + 1)), None, PROFILE)["state"] == "input_completeness_unverified"
 
 
-@pytest.mark.parametrize(("evaluated", "cached"), [(7168, 0), (7000, 168), (8192, 0)])
+# S3A-1: (7000, 168) used to be expected as truncation because the cached count was added to the
+# total. The engine's total already includes the cached part, so 7000 is below the 7168 limit.
+@pytest.mark.parametrize(("evaluated", "cached"), [(7168, 0), (7168, 168), (8192, 0), (8192, 8000)])
 def test_telemetry_at_the_usable_limit_is_detected_truncation(evaluated: int, cached: int) -> None:
     result = classify_input(msgs(), {"prompt_eval_count": evaluated, "prompt_eval_cached_count": cached}, PROFILE)
     assert result["state"] == "truncation_detected"
+    assert f"engine reported {evaluated} input tokens" in result["reasons"][0]
+
+
+@pytest.mark.parametrize(("evaluated", "cached"), [(7000, 168), (4000, 3990), (7167, 7166), (44, 43)])
+def test_cached_tokens_are_part_of_the_total_not_added_to_it(evaluated: int, cached: int) -> None:
+    # S3A-1: a warm prompt cache must not push a call that fits over the limit.
+    result = classify_input(msgs(), {"prompt_eval_count": evaluated, "prompt_eval_cached_count": cached}, PROFILE)
+    assert result["state"] == "input_verified_complete", result
+
+
+@pytest.mark.parametrize("cached", [45, -1, "43", True])
+def test_inconsistent_cached_count_keeps_a_call_unverified(cached) -> None:
+    result = classify_input(msgs(), {"prompt_eval_count": 44, "prompt_eval_cached_count": cached}, PROFILE)
+    assert result["state"] == "input_completeness_unverified"
+    assert "inconsistent token telemetry" in result["reasons"][0]
+
+
+def test_input_tokens_reads_the_total_and_its_cached_part() -> None:
+    assert ctx.input_tokens({"prompt_eval_count": 44, "prompt_eval_cached_count": 43}) == (44, 43)
+    assert ctx.input_tokens({"prompt_eval_count": 44}) == (44, 0)
+    assert ctx.input_tokens({"prompt_eval_count": 44, "prompt_eval_cached_count": 45}) == (None, None)
+    assert ctx.input_tokens({"prompt_eval_cached_count": 4}) == (None, None)
+    assert ctx.input_tokens(None) == (None, None)
+
+
+def stage3a_calls(a=(44, 0), b=(44, 43), c=(44, 43)) -> dict:
+    """The raw telemetry pattern of the real stage-3A probe record (20261220T081323Z-e52fcd)."""
+    def call(total_cached: tuple[int, int]) -> dict:
+        total, cached = total_cached
+        return {"content": '{"word": "apple"}', "state": "answered",
+                "telemetry": {"prompt_eval_count": total, "prompt_eval_cached_count": cached}}
+
+    return {"A_no_system_schema": call(a), "B_default_system_schema": call(b), "C_default_system_no_format": call(c)}
+
+
+def test_probe_findings_from_the_real_stage3a_pattern() -> None:
+    findings = ctx.probe_findings(stage3a_calls())
+    assert findings["input_token_totals"] == {"A": 44, "B": 44, "C": 44}
+    assert findings["cached_input_tokens"] == {"A": 0, "B": 43, "C": 43}
+    assert findings["explicit_system_replaces_default"] is True
+    assert findings["schema_format_inserts_prompt_text"] is False
+    assert findings["schema_format_supported"] is True
+    assert findings["input_total_includes_cached"] is True
+    assert "inferred from the capability probe, not documented engine behaviour" in findings["input_total_basis"]
+
+
+@pytest.mark.parametrize("calls", [
+    stage3a_calls(b=(44, 0), c=(44, 0)),    # nothing cached: no evidence either way
+    stage3a_calls(b=(87, 43), c=(87, 43)),  # cached is not total - 1
+    stage3a_calls(c=(44, 50)),              # inconsistent: cached above the total
+])
+def test_total_includes_cached_is_not_established_without_the_pattern(calls: dict) -> None:
+    assert ctx.probe_findings(calls)["input_total_includes_cached"] is None
 
 
 def test_detection_wins_even_without_a_profile() -> None:

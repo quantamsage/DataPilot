@@ -30,16 +30,21 @@ CLEAN = {"commit": "a" * 40, "dirty": False, "untracked": [], "dirty_including_u
 CONTENT = {"sha256": "c" * 64, "files": 1, "scope": ["app", "evals", "requirements.txt"]}
 
 
-def fake_engine() -> LocalEngine:
+def fake_engine(cached_after_first: int = 43) -> LocalEngine:
+    """Answers like the real stage-3A probe: every prompt totals 44 tokens; after the first call,
+    43 of them come from the prompt cache (S3A-1: the total includes the cached part)."""
+    chats = {"n": 0}
+
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/version":
             return httpx.Response(200, json={"version": ENGINE_VERSION})
         if request.url.path == "/api/ps":
             return httpx.Response(200, json={"models": [{"name": MODEL, "model": MODEL, "digest": MODEL_DIGEST,
                                                          "context_length": 8192}]})
-        return httpx.Response(200, json={"model": MODEL, "done_reason": "stop", "prompt_eval_count": 120,
-                                         "prompt_eval_cached_count": 0, "eval_count": 6,
-                                         "message": {"content": '{"word": "apple"}'}})
+        chats["n"] += 1
+        return httpx.Response(200, json={"model": MODEL, "done_reason": "stop", "prompt_eval_count": 44,
+                                         "prompt_eval_cached_count": 0 if chats["n"] == 1 else cached_after_first,
+                                         "eval_count": 6, "message": {"content": '{"word": "apple"}'}})
 
     return LocalEngine(make_client(httpx.MockTransport(handler)))
 
@@ -65,6 +70,7 @@ def pinned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Seria
         PROBE_ID, schema_format_supported=findings["schema_format_supported"],
         explicit_system_replaces_default=findings["explicit_system_replaces_default"],
         schema_format_inserts_prompt_text=findings["schema_format_inserts_prompt_text"],
+        input_total_includes_cached=findings["input_total_includes_cached"],
         evidence_sha256=sha256(evidence), engine_version=ENGINE_VERSION, model=MODEL, model_digest=MODEL_DIGEST)
     return repo, profile
 
@@ -151,7 +157,7 @@ def test_evidence_disagreeing_with_the_profile_fails_closed(pinned, change, word
 
 
 @pytest.mark.parametrize("claim", ["schema_format_supported", "explicit_system_replaces_default",
-                                   "schema_format_inserts_prompt_text"])
+                                   "schema_format_inserts_prompt_text", "input_total_includes_cached"])
 def test_profile_cannot_claim_what_the_evidence_does_not_show(pinned, claim: str) -> None:
     repo, profile = pinned
     fails(repo, dataclasses.replace(profile, **{claim: not getattr(profile, claim)}), claim)
@@ -173,3 +179,26 @@ def test_an_unestablished_finding_cannot_be_pinned(pinned) -> None:
         record["calls"]["B_default_system_schema"]["telemetry"] = {}
 
     fails(repo, rewrite(repo, profile, no_telemetry), "explicit_system_replaces_default")
+
+
+def test_input_total_basis_must_be_shown_by_the_evidence(pinned) -> None:
+    # S3A-1: "the total includes cached tokens" is inferred from B and C reporting cached = total - 1.
+    repo, profile = pinned
+    assert profile.input_total_includes_cached is True and lc.check_capabilities(profile, repo).passed
+    fails(repo, dataclasses.replace(profile, input_total_includes_cached=None), "input_total_includes_cached")
+    fails(repo, dataclasses.replace(profile, input_total_includes_cached=False), "input_total_includes_cached")
+
+    def nothing_cached(record: dict) -> None:
+        for name in ("B_default_system_schema", "C_default_system_no_format"):
+            record["calls"][name]["telemetry"]["prompt_eval_cached_count"] = 0
+
+    fails(repo, rewrite(repo, profile, nothing_cached), "input_total_includes_cached")
+
+
+def test_old_double_counting_would_have_contradicted_the_evidence(pinned) -> None:
+    # The stage-3A record pattern (44/0, 44/43, 44/43) shows equal totals for A and B, so a profile
+    # saying an explicit system message does not replace the default is rejected.
+    repo, profile = pinned
+    assert profile.explicit_system_replaces_default is True
+    fails(repo, dataclasses.replace(profile, explicit_system_replaces_default=False),
+          "explicit_system_replaces_default")

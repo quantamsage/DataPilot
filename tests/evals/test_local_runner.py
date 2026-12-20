@@ -478,6 +478,26 @@ def test_probe_keeps_the_raw_answers_and_telemetry_needed_for_review(tmp_path: P
     assert findings["explicit_system_replaces_default"] is False  # A below B: needs the raw totals to interpret
 
 
+def test_probe_does_not_add_cached_tokens_to_the_input_totals(tmp_path: Path) -> None:
+    # S3A-1, the real stage-3A pattern: every prompt totals 44; after A, 43 of them are cached.
+    sent = {"n": 0}
+
+    def chat(request: httpx.Request) -> httpx.Response:
+        sent["n"] += 1
+        return httpx.Response(200, json={"model": MODEL, "done_reason": "stop", "prompt_eval_count": 44,
+                                         "prompt_eval_cached_count": 0 if sent["n"] == 1 else 43, "eval_count": 10,
+                                         "message": {"content": '{"word": "apple"}'}})
+
+    folder = tmp_path / "probe-s3a1"
+    status, _, findings = local.run_probe(probe_engine(chat), folder, {}, [])
+    assert status == "completed"
+    assert findings["input_token_totals"] == {"A": 44, "B": 44, "C": 44}
+    assert findings["cached_input_tokens"] == {"A": 0, "B": 43, "C": 43}
+    assert findings["explicit_system_replaces_default"] is True
+    assert findings["input_total_includes_cached"] is True
+    assert probe_record(folder)["findings"] == findings
+
+
 def test_start_and_finish_are_recorded_separately_with_monotonic_elapsed(tmp_path: Path, monkeypatch) -> None:
     stamps = iter(["2026-12-19T10:00:00+00:00", "2026-12-19T10:07:30+00:00"])
     monkeypatch.setattr(local, "utc_now", lambda: next(stamps))
